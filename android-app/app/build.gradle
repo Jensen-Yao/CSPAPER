@@ -1,0 +1,66 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 读取签名配置（密钥库随仓库分发，保证后续 APK 可平滑升级）
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+android {
+    namespace 'com.jensenyao.cspaper'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.jensenyao.cspaper"
+        minSdk 24
+        targetSdk 35
+        versionCode 26
+        versionName "0.25.1"
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreProperties['STORE_PASS']) {
+                storeFile rootProject.file('cspaper-release.jks')
+                storePassword keystoreProperties['STORE_PASS']
+                keyAlias 'cspaper'
+                keyPassword keystoreProperties['STORE_PASS']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystoreProperties['STORE_PASS']) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            applicationIdSuffix '.debug'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // APK 命名带版本，CI 直接改名上传
+    applicationVariants.all { variant ->
+        if (variant.outputs.size() > 0) {
+            variant.outputs.all { output ->
+                def version = variant.versionName
+                outputFileName = "CSPAPER-${version}-${variant.buildType.name}.apk"
+            }
+        }
+    }
+}
+
+// AndroidX 只为 FileProvider；WebView / pdf.js 全部内置，无其他第三方依赖
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+}

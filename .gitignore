@@ -1,0 +1,46 @@
+# 依赖
+node_modules/
+
+# 构建产物
+out/
+dist/
+
+# 日志
+*.log
+npm-debug.log*
+
+# 环境变量
+.env
+.env.*
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.idea/
+.vscode/
+*.local
+mobile/sample.cspack
+ui-audit/
+out-smoke/
+audit*.log
+check-*.log
+debug-*.log
+
+# Android 本地构建产物与机器配置
+android-app/build/
+android-app/app/build/
+android-app/release/
+android-app/local.properties
+scripts/set-agnes.cjs
+scripts/fix-agnes.cjs
+docs/HANDOFF.md
+
+# 本地迁移验证临时副本（含用户库快照，绝不能提交）
+.migration-verify.tmp/
+
+# 历史本地审阅中间产物（当前发布证据使用 execution-review-2026-10-29）
+design-plans/audit-2026-10-28/
+design-plans/execution-review-2026-10-28/
+mobile/sample.cspack

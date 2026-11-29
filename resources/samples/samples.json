@@ -1,0 +1,26 @@
+[
+  {
+    "slug": "2024-evidence-synthesis",
+    "title": "Evidence organization and synthesis: a reproducible workflow for literature review",
+    "authors": "Ada Lovelace, Alan Turing",
+    "year": 2024,
+    "venue": "Journal of Reproducible Research",
+    "doi": "10.0000/sample.evidence"
+  },
+  {
+    "slug": "2023-reading-focus",
+    "title": "Focused reading in research workflows: attention, note taking and spaced retrieval",
+    "authors": "Grace Hopper, Mary Jackson",
+    "year": 2023,
+    "venue": "Journal of Research Practice",
+    "doi": "10.0000/sample.focus"
+  },
+  {
+    "slug": "2025-web-evidence",
+    "title": "Reading the web as evidence: fetch, extract and cite online sources in research assistants",
+    "authors": "Linus Torvalds, Margaret Hamilton",
+    "year": 2025,
+    "venue": "Workshop on Research Tooling",
+    "doi": "10.0000/sample.web"
+  }
+]

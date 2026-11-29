@@ -1,0 +1,927 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#5b4a3a" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17161a" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>CSPAPER Mobile</title>
+<style>
+:root{--bg:#faf9f7;--bg2:#fff;--bg3:#f2f0ed;--line:#e8e5e2;--ink:#24242a;--ink2:#66615a;--accent:#5b4a3a;--accent-text:#5b4a3a;--accent2:#1558c0;--ok:#1c7a2e;--warn:#b4443c;--radius:14px;--shadow:0 2px 12px rgba(0,0,0,.06)}
+@media(prefers-color-scheme:dark){:root{--bg:#17161a;--bg2:#201f25;--bg3:#282730;--line:#33323a;--ink:#ece7e9;--ink2:#a9a4ad;--accent:#5b4a3a;--accent-text:#e3bf9b;--shadow:0 2px 12px rgba(0,0,0,.3)}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overscroll-behavior-y:none}
+button{font-family:inherit;color:inherit}
+input,select,textarea{font-family:inherit}
+::-webkit-scrollbar{width:3px;height:3px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+
+/* 顶栏 */
+header{position:sticky;top:0;z-index:20;background:var(--bg2);border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px}
+.logo{font-size:17px;font-weight:800;letter-spacing:.5px}.logo b{color:var(--accent-text)}
+.sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:10px;min-height:40px;padding:9px 14px;font-size:13px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.45}
+.btn:active{transform:scale(.97)}
+
+/* 库 */
+main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
+.stats-row{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.stat{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:7px 11px;font-size:11px;color:var(--ink2)}
+.stat b{color:var(--ink);font-size:14px;display:block}
+.toolbar{display:flex;gap:8px;align-items:center;margin:6px 0 10px}
+.toolbar input{flex:1;min-width:120px;border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:11px;padding:10px 13px;font-size:13.5px}
+.toolbar select{border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:11px;padding:9px 10px;font-size:12px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:99px;min-height:38px;padding:8px 13px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.cat{margin:8px 0 4px;min-height:36px;display:flex;align-items:center;padding:7px 0;font-size:11.5px;color:var(--accent-text);font-weight:800;letter-spacing:1.5px;display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+.cat .n{color:var(--ink2);font-weight:600;letter-spacing:0}
+.cat .chev{margin-left:auto;color:var(--ink2);font-size:12px;transition:transform .2s}
+.cat.open .chev{transform:rotate(90deg)}
+.paper{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);padding:13px 15px;margin-bottom:8px;cursor:pointer;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.paper:active{transform:scale(.985)}
+.paper .t{font-size:14px;line-height:1.5;font-weight:600}
+.paper .m{font-size:11px;color:var(--ink2);margin-top:4px}
+.paper .sum{font-size:12px;color:var(--ink2);line-height:1.6;margin-top:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.paper .row{display:flex;align-items:center;gap:6px;margin-top:8px}
+.badge{font-size:10.5px;border-radius:99px;padding:3px 9px;background:var(--bg3);border:1px solid var(--line);color:var(--ink2);white-space:nowrap}
+.badge.read{color:var(--ok);border-color:transparent;background:rgba(28,122,46,.12)}
+.badge.reading{color:var(--accent2);border-color:transparent;background:rgba(21,88,192,.12)}
+.progress{height:3px;background:var(--line);border-radius:3px;margin-top:10px;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.continue{background:var(--bg2);border:1px solid var(--accent-text);border-radius:var(--radius);padding:14px 15px;margin:10px 0;cursor:pointer;box-shadow:var(--shadow)}
+.continue .label{font-size:10.5px;color:var(--accent-text);font-weight:800;letter-spacing:1px;margin-bottom:6px}
+.continue .t{font-size:14px;font-weight:600;line-height:1.5}
+.continue .m{font-size:11.5px;color:var(--ink2);margin-top:4px}
+.drop{border:1.5px dashed var(--line);border-radius:18px;padding:44px 22px;text-align:center;margin:10px 0 20px}
+.drop .big{font-size:40px;margin-bottom:12px}
+.drop h2{font-size:18px;margin:0 0 10px}
+.drop p{color:var(--ink2);font-size:13px;line-height:1.9;margin:0 0 20px}
+.hint{color:var(--ink2);font-size:11.5px;line-height:1.8;margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.empty{color:var(--ink2);font-size:13px;text-align:center;padding:30px 0}
+
+/* 阅读器 */
+#reader{position:fixed;inset:0;background:var(--bg);z-index:50;display:none;flex-direction:column}
+#reader.open{display:flex}
+#reader header .title{flex:1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.rtools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.rtools .chip{flex:none}
+#pages{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 10px 90px;position:relative}
+#pages canvas{width:100%!important;height:auto!important;display:block;margin:0 auto 4px;background:#fff;border-radius:8px;box-shadow:0 1px 8px rgba(0,0,0,.15)}
+.pageno{text-align:center;color:var(--ink2);font-size:11.5px;margin:2px 0 16px}
+.pg{position:relative}
+.pg .tl{position:absolute;inset:0;overflow:hidden}
+.pg .tl span{position:absolute;color:transparent}
+.bil{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 13px;margin:0 auto 12px;max-width:640px}
+.bil .src{font-size:11.5px;color:var(--ink2);line-height:1.65}
+.bil .dst{font-size:12.5px;line-height:1.75;margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)}
+#hlbar{position:fixed;z-index:70;background:var(--ink);color:var(--bg);border-radius:99px;padding:7px 8px 7px 14px;font-size:12.5px;display:none;box-shadow:0 4px 16px rgba(0,0,0,.35);align-items:center;gap:8px}
+#hlbar button{border:0;background:var(--bg);color:var(--ink);border-radius:99px;padding:5px 11px;font-size:12px;cursor:pointer}
+#navBar{position:fixed;left:0;right:0;bottom:0;background:var(--bg2);border-top:1px solid var(--line);padding:6px 12px calc(env(safe-area-inset-bottom) + 6px);display:none;align-items:center;gap:10px;z-index:60}
+#navBar.show{display:flex}
+#navBar .info{flex:1;text-align:center;font-size:11.5px;color:var(--ink2)}
+#navBar .btn{padding:7px 12px}
+#pageSlider{flex:2;accent-color:var(--accent);height:24px}
+
+/* 底部弹层 */
+.sheet{position:fixed;z-index:80;left:0;right:0;bottom:0;background:var(--bg2);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 20px);display:none;max-height:76vh;overflow-y:auto;box-shadow:0 -10px 40px rgba(0,0,0,.3)}
+.sheet.open{display:block}
+.sheet h3{font-size:15px;margin:0 0 12px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:11.5px;color:var(--ink2);margin-bottom:5px;font-weight:600}
+.field input,.field select,.field textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;background:var(--bg);color:var(--ink)}
+.row2{display:flex;gap:8px;margin-top:12px}
+.row2 .btn{flex:1;text-align:center;padding:11px}
+.qa-msg{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 13px;font-size:12.5px;line-height:1.7;margin-bottom:8px}
+.qa-msg.user{background:rgba(21,88,192,.08)}
+.hl-item{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 13px;margin-bottom:8px;cursor:pointer;position:relative}
+.hl-item .p{font-size:10.5px;color:var(--ink2);margin-bottom:4px}
+.hl-item .x{position:absolute;top:8px;right:8px;border:0;background:none;color:var(--warn);font-size:16px;cursor:pointer;padding:4px}
+.thumb-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.thumb{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;cursor:pointer;text-align:center}
+.thumb canvas{width:100%;height:auto;border-radius:6px;background:#fff}
+.thumb .n{font-size:10.5px;color:var(--ink2);margin-top:4px}
+.search-result{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 13px;margin-bottom:8px;cursor:pointer}
+.search-result .p{font-size:10.5px;color:var(--ink2);margin-bottom:4px}
+.search-result .t{font-size:12px;line-height:1.65}
+.focus-ring{width:180px;height:180px;border-radius:50%;background:conic-gradient(var(--accent) var(--pct,0%),var(--line) 0);margin:12px auto;display:flex;align-items:center;justify-content:center}
+.focus-ring .inner{width:140px;height:140px;border-radius:50%;background:var(--bg2);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.focus-ring .time{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums}
+.focus-ring .phase{font-size:11px;color:var(--ink2);margin-top:2px;letter-spacing:1px}
+.toast{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 20px;border-radius:99px;font-size:13px;z-index:200;opacity:0;transition:opacity .25s;pointer-events:none;max-width:86vw}
+.toast.show{opacity:1}
+.fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 74px);width:44px;height:44px;border-radius:50%;background:var(--accent);color:#fff;border:0;font-size:20px;box-shadow:0 4px 16px rgba(0,0,0,.3);z-index:60;cursor:pointer;display:none}
+.fab.show{display:block}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><b>CS</b>PAPER</div>
+  <div class="sp"></div>
+  <button class="btn ghost" id="exportBtn" style="display:none">导出</button>
+  <button class="btn" id="settingsBtn">设置</button>
+  <button class="btn primary" id="openBtn">打开包</button>
+</header>
+
+<main id="home">
+  <div class="drop" id="drop">
+    <div class="big">📚</div>
+    <h2>把文献库装进手机</h2>
+    <p>电脑版 CSPAPER → 文件 → 导出移动端数据包（.cspack），发送到手机后在此打开。分类、状态、划词高亮完整迁移，数据包在手机上持久保存，下次启动无需重复导入。</p>
+    <button class="btn primary" id="openBtn2">选择 .cspack 文件</button>
+    <div class="hint">支持：离线 PDF 阅读 · 阅读进度记忆 · 划词翻译 · 全文逐段对照 · 文内搜索 · 缩略图导航 · 专注计时 · 单篇笔记 · AI 问答与小结 · 阅读数据导出回传。</div>
+  </div>
+</main>
+
+<div id="reader">
+  <header>
+    <button class="btn" id="backBtn">←</button>
+    <div class="title" id="rTitle"></div>
+    <button class="btn" id="statusBtn">未读</button>
+  </header>
+  <div class="rtools">
+    <button class="chip" id="tocBtn">目录</button>
+    <button class="chip" id="thumbsBtn">缩略图</button>
+    <button class="chip" id="searchBtn">搜索</button>
+    <button class="chip" id="notesBtn">笔记</button>
+    <button class="chip" id="hlListBtn">标注</button>
+    <button class="chip" id="focusBtn">专注</button>
+    <button class="chip" id="zoomOut">A−</button>
+    <button class="chip" id="zoomIn">A+</button>
+    <button class="chip" id="bilBtn">对照</button>
+    <button class="chip" id="aiBtn">AI</button>
+  </div>
+  <div id="pages"><div class="empty">加载中…</div></div>
+  <div id="hlbar"><span id="hlText"></span> <button id="hlAdd">标注</button> <button id="hlTr">翻译</button> <button id="hlAsk">问AI</button></div>
+</div>
+
+<div id="navBar">
+  <button class="btn" id="prevBtn">上一页</button>
+  <input type="range" id="pageSlider" min="1" max="1" value="1">
+  <div class="info" id="navInfo">1 / 1</div>
+  <button class="btn" id="nextBtn">下一页</button>
+</div>
+<button class="fab" id="fabBtn" title="回到当前页">↓</button>
+
+<input type="file" id="fileInput" accept=".cspack,.zip" style="display:none">
+<div class="toast" id="toast"></div>
+
+<script type="module">
+// ============ 基础工具 ============
+const $ = id => document.getElementById(id)
+let LIB=null, ZIPBUF=null, ZIPFILES=null, CURRENT=null, DOC=null, PAGE_COUNT=0, zoomK=1, renderSeq=0
+let bilOn=false, paperTextCache=null
+
+const NOTES_KEY='cspaper.mobile.v2'
+const AI_KEY='cspaper.mobile.ai'
+const notes=(()=>{try{const d=JSON.parse(localStorage.getItem(NOTES_KEY));if(d&&d.highlights)return d}catch{}return{highlights:[],statuses:{},summaries:{},notes:{},progress:{},readSeconds:{},lastSlug:null,lastAt:0,collapsedCats:{}}})()
+const saveNotes=()=>localStorage.setItem(NOTES_KEY,JSON.stringify(notes))
+const toast=(msg,ms=2400)=>{const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),ms)}
+const BRIDGE=window.CSPaperAndroid??null
+
+// ============ IndexedDB（数据包持久化，浏览器端） ============
+const idb={
+  db:null,
+  open(){return new Promise((res,rej)=>{const r=indexedDB.open('cspaper-mobile',1);r.onupgradeneeded=()=>r.result.createObjectStore('packs');r.onsuccess=()=>{this.db=r.result;res()};r.onerror=()=>rej(r.error)})},
+  put(buf){return new Promise((res,rej)=>{const tx=this.db.transaction('packs','readwrite');tx.objectStore('packs').put(buf,'current');tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})},
+  get(){return new Promise((res,rej)=>{const tx=this.db.transaction('packs','readonly');const rq=tx.objectStore('packs').get('current');rq.onsuccess=()=>res(rq.result??null);rq.onerror=()=>rej(rq.error)})},
+  clear(){return new Promise(res=>{const tx=this.db.transaction('packs','readwrite');tx.objectStore('packs').delete('current');tx.oncomplete=res})}
+}
+
+// ============ Android 桥（原生持久化 + 导出） ============
+async function nativeLoadPack(){
+  if(!BRIDGE||!BRIDGE.hasPack())return null
+  const size=Number(BRIDGE.packSize())
+  if(!size)throw new Error('原生数据包为空')
+  const CH=1<<21,parts=[]
+  for(let off=0;off<size;off+=CH){
+    const len=Math.min(CH,size-off)
+    const b64=BRIDGE.readChunk(off,len)
+    parts.push(base64ToBuf(b64))
+    if(off%(CH*16)===0)toast(`恢复数据包 ${Math.round(off/size*100)}%`,600)
+  }
+  const out=new Uint8Array(size);let p=0
+  for(const part of parts){out.set(part,p);p+=part.length}
+  return out.buffer
+}
+function base64ToBuf(b64){
+  const bin=atob(b64),u=new Uint8Array(bin.length)
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i)
+  return u
+}
+function bufToBase64(buf){
+  const u=new Uint8Array(buf);let s=''
+  for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768))
+  return btoa(s)
+}
+async function persistPack(buf){
+  if(BRIDGE){try{BRIDGE.savePack(bufToBase64(buf));return}catch{}}
+  try{await idb.put(buf)}catch(e){toast('数据包较大，本次会话内可用；持久化失败：'+String(e).slice(0,60),3200)}
+}
+
+// ============ ZIP（STORE）解析 ============
+async function readZip(buf){
+  const dv=new DataView(buf);let eocd=-1
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-22-65536);i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}}
+  if(eocd<0)throw new Error('不是有效的 .cspack 数据包')
+  const count=dv.getUint16(eocd+10,true);let ptr=dv.getUint32(eocd+16,true)
+  const dec=new TextDecoder(),files={}
+  for(let i=0;i<count;i++){
+    const compSize=dv.getUint32(ptr+20,true),nameLen=dv.getUint16(ptr+28,true),extraLen=dv.getUint16(ptr+30,true),cmtLen=dv.getUint16(ptr+32,true),localOff=dv.getUint32(ptr+42,true)
+    const name=dec.decode(new Uint8Array(buf,ptr+46,nameLen))
+    if(dv.getUint16(ptr+10,true)!==0)throw new Error('数据包格式异常（期望不压缩条目）')
+    const lnLen=dv.getUint16(localOff+26,true),leLen=dv.getUint16(localOff+28,true)
+    files[name]={start:localOff+30+lnLen+leLen,size:compSize}
+    ptr+=46+nameLen+extraLen+cmtLen
+  }
+  return files
+}
+const sliceFile=(buf,f)=>new Uint8Array(buf,f.start,f.size)
+
+// ============ pdf.js ============
+let pdfjs=null
+async function ensurePdfjs(){
+  if(pdfjs)return pdfjs
+  pdfjs=await import('./vendor/pdf.min.js')
+  pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.js',location.href).href
+  return pdfjs
+}
+
+// ============ AI / 翻译 ============
+function aiCfg(){try{return JSON.parse(localStorage.getItem(AI_KEY))||{}}catch{return{}}}
+function saveAiCfg(c){localStorage.setItem(AI_KEY,JSON.stringify(c))}
+const TARGET_MAP={中文:'zh-CN',英文:'en',日文:'ja',韩文:'ko'}
+const targetCode=t=>TARGET_MAP[t?.trim()]??'zh-CN'
+const cfg=()=>aiCfg()
+const hasLLM=()=>!!(cfg().base&&cfg().key&&cfg().model)
+async function llmOnce(messages){
+  const c=cfg()
+  const r=await fetch(c.base.replace(/\/+$/,'')+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${c.key}`},body:JSON.stringify({model:c.model,messages,temperature:.3})})
+  if(!r.ok)throw new Error(`AI 接口 ${r.status}：${(await r.text().catch(()=>'')).slice(0,120)}`)
+  return (await r.json()).choices?.[0]?.message?.content??''
+}
+async function googleTranslate(text,tl){
+  try{
+    const url=`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`
+    const r=await fetch(url,{signal:AbortSignal.timeout(15000)})
+    if(!r.ok)return null
+    const j=await r.json()
+    return (j?.[0]??[]).map(s=>Array.isArray(s)?s[0]??'':'').join('').trim()||null
+  }catch{return null}
+}
+async function myMemoryTranslate(text,tl){
+  const src=tl.startsWith('zh')||tl==='ja'||tl==='ko'?'en':'zh-CN'
+  try{
+    const r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0,450))}&langpair=${src}|${tl}`,{signal:AbortSignal.timeout(15000)})
+    if(!r.ok)return null
+    return (await r.json())?.responseData?.translatedText||null
+  }catch{return null}
+}
+async function translateText(text){
+  const target=targetCode(cfg().translateTarget||'中文')
+  if(hasLLM()){
+    try{return (await llmOnce([{role:'system',content:`你是学术翻译。将用户文本翻译为${cfg().translateTarget||'中文'}，只输出译文。`},{role:'user',content:text}])).trim()}catch{}
+  }
+  return (await googleTranslate(text,target))??(await myMemoryTranslate(text,target))??(()=>{throw new Error('翻译服务暂不可用，可在设置里配置 AI 接口')})()
+}
+
+// ============ 文库 ============
+const STATUS_LABEL={unread:'未读',reading:'在读',read:'已读',todo:'稍后读',paused:'暂停'}
+let filter={q:'',status:'all',sort:'recent'}
+const statusOf=p=>notes.statuses[p.slug]||p.status||'unread'
+const summaryOf=p=>notes.summaries[p.slug]||p.summary||''
+const progressOf=p=>{const pg=notes.progress[p.slug]||p.last_page||0;return{page:pg,total:p.n_pages||0}}
+const hlCountOf=p=>notes.highlights.filter(h=>h.slug===p.slug).length
+
+function renderLibrary(){
+  const main=$('home')
+  if(!LIB){main.innerHTML=`<div class="drop" id="drop">...</div>`;return}
+  const readN=LIB.papers.filter(p=>statusOf(p)==='read').length
+  const readingN=LIB.papers.filter(p=>statusOf(p)==='reading').length
+  const totalHl=notes.highlights.length
+  const cats=new Set(LIB.papers.map(p=>p.category))
+  let html=`<div class="stats-row">
+    <div class="stat"><b>${LIB.papers.length}</b>文献</div>
+    <div class="stat"><b>${Math.round(readN/LIB.papers.length*100)}%</b>已读</div>
+    <div class="stat"><b>${readingN}</b>在读</div>
+    <div class="stat"><b>${cats.size}</b>分类</div>
+    <div class="stat"><b>${totalHl}</b>标注</div>
+  </div>`
+  const last=notes.lastSlug?LIB.papers.find(p=>p.slug===notes.lastSlug):null
+  if(last&&filter.status==='all'&&!filter.q){
+    const pr=progressOf(last)
+    html+=`<div class="continue" data-slug="${last.slug}">
+      <div class="label">继续阅读</div>
+      <div class="t">${esc(last.title)}</div>
+      <div class="m">${pr.page?`第 ${pr.page} 页`:'从头开始'} · ${new Date(notes.lastAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</div>
+    </div>`
+  }
+  html+=`<div class="toolbar"><input id="q" placeholder="搜索 ${LIB.papers.length} 篇（含 AI 小结）…" value="${esc(filter.q)}"><select id="sortSel"><option value="recent"${filter.sort==='recent'?' selected':''}>最近</option><option value="title"${filter.sort==='title'?' selected':''}>标题</option><option value="year"${filter.sort==='year'?' selected':''}>年份</option></select></div>
+  <div class="chips" id="statusChips">${['all|全部','unread|未读','reading|在读','read|已读'].map(s=>{const[v,l]=s.split('|');return`<button class="chip${filter.status===v?' on':''}" data-v="${v}">${l}</button>`}).join('')}</div>`
+  let list=LIB.papers.filter(p=>{
+    if(filter.status!=='all'&&statusOf(p)!==filter.status)return false
+    const q=filter.q.trim().toLowerCase()
+    if(q&&!`${p.title} ${p.authors} ${p.venue} ${summaryOf(p)}`.toLowerCase().includes(q))return false
+    return true
+  })
+  if(filter.sort==='title')list=list.slice().sort((a,b)=>a.title.localeCompare(b.title,'zh'))
+  else if(filter.sort==='year')list=list.slice().sort((a,b)=>(b.year||0)-(a.year||0))
+  else list=list.slice().sort((a,b)=>((notes.progress[b.slug]?1:0)-(notes.progress[a.slug]?1:0))||String(b.added_at||'').localeCompare(String(a.added_at||'')))
+  if(!list.length){html+='<div class="empty">没有匹配的文献</div>'}
+  const byCat=new Map()
+  for(const p of list){if(!byCat.has(p.category))byCat.set(p.category,[]);byCat.get(p.category).push(p)}
+  for(const[cat,papers]of byCat){
+    const open=!notes.collapsedCats[cat]
+    html+=`<div class="cat${open?' open':''}" data-cat="${esc(cat)}">${esc(cat.toUpperCase())} <span class="n">${papers.length} 篇</span><span class="chev">▶</span></div>`
+    if(open)for(const p of papers){
+      const st=statusOf(p),sum=summaryOf(p),pr=progressOf(p),hl=hlCountOf(p)
+      const pct=pr.total?Math.round(pr.page/pr.total*100):0
+      html+=`<div class="paper" data-slug="${p.slug}">
+        <div class="t">${esc(p.title)}</div>
+        <div class="m">${esc([p.authors?.split(',')[0],p.venue,p.year].filter(Boolean).join(' · '))}</div>
+        ${sum?`<div class="sum">${esc(sum)}</div>`:''}
+        <div class="row"><span class="badge ${st}">${STATUS_LABEL[st]||'未读'}</span>${pr.page?`<span class="badge">p.${pr.page}${pr.total?'/'+pr.total:''}</span>`:''}${hl?`<span class="badge">${hl} 标注</span>`:''}</div>
+        ${pr.total?`<div class="progress"><i style="width:${pct}%"></i></div>`:''}
+      </div>`
+    }
+  }
+  main.innerHTML=html
+  $('q')?.addEventListener('input',e=>{clearTimeout(e.target._t);e.target._t=setTimeout(()=>{filter.q=e.target.value;renderLibrary();$('q')?.focus()},250)})
+  $('sortSel')?.addEventListener('change',e=>{filter.sort=e.target.value;renderLibrary()})
+  document.querySelectorAll('#statusChips .chip').forEach(el=>el.addEventListener('click',()=>{filter.status=el.dataset.v;renderLibrary()}))
+  document.querySelectorAll('.cat').forEach(el=>el.addEventListener('click',()=>{const c=el.dataset.cat;notes.collapsedCats[c]=!notes.collapsedCats[c];saveNotes();renderLibrary()}))
+  document.querySelectorAll('.paper,.continue').forEach(el=>el.addEventListener('click',()=>openPaper(LIB.papers.find(p=>p.slug===el.dataset.slug))))
+}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+
+// ============ 阅读 ============
+async function openPaper(p,restore=true){
+  if(!p)return
+  CURRENT=p;paperTextCache=null
+  $('rTitle').textContent=p.title
+  notes.statuses[p.slug]=statusOf(p)==='read'?'read':'reading'
+  notes.lastSlug=p.slug;notes.lastAt=Date.now();saveNotes()
+  $('statusBtn').textContent=STATUS_LABEL[statusOf(p)]
+  $('pages').innerHTML='<div class="empty">加载中…</div>'
+  $('reader').classList.add('open');$('navBar').classList.add('show');$('fabBtn').classList.add('show')
+  $('pageSlider').max=1;$('navInfo').textContent='— / —'
+  try{
+    const pdfjsLib=await ensurePdfjs()
+    const data=sliceFile(ZIPBUF,ZIPFILES[`pdfs/${p.slug}.pdf`])
+    if(!data)throw new Error('数据包里没有这篇的 PDF')
+    DOC=await pdfjsLib.getDocument({data:data.slice().buffer}).promise
+    PAGE_COUNT=DOC.numPages
+    $('pageSlider').max=PAGE_COUNT
+    await renderAll()
+    const target=restore?(notes.progress[p.slug]||1):1
+    jumpToPage(target)
+    updateNav()
+  }catch(e){$('pages').innerHTML=`<div class="empty">${esc(e.message||String(e))}</div>`}
+}
+
+async function renderAll(){
+  const seq=++renderSeq
+  const pdfjsLib=await ensurePdfjs()
+  const host=$('pages')
+  host.innerHTML=''
+  const dims=[]
+  for(let n=1;n<=PAGE_COUNT;n++){
+    const pg=await DOC.getPage(n)
+    const v=pg.getViewport({scale:1})
+    dims.push({w:v.width,h:v.height})
+  }
+  const base=Math.min(2.2,Math.max(0.3,(host.clientWidth-20)/dims[0].w))*zoomK
+  const io=new IntersectionObserver(entries=>{
+    for(const en of entries){
+      if(!en.isIntersecting)continue
+      const wrap=en.target,num=Number(wrap.dataset.num)
+      io.unobserve(wrap)
+      void wrap._render().then(()=>{if(seq===renderSeq)saveProgressDebounced()})
+      if(bilOn)fillBilingual(wrap,num)
+    }
+  },{root:host,rootMargin:'700px 0px'})
+  for(let n=1;n<=PAGE_COUNT;n++){
+    const wrap=document.createElement('div')
+    wrap.className='pg';wrap.dataset.num=n
+    wrap.style.width=Math.floor(dims[n-1].w*base)+'px'
+    wrap.style.height=Math.floor(dims[n-1].h*base)+'px'
+    wrap.style.margin='0 auto 12px'
+    const canvas=document.createElement('canvas')
+    const tl=document.createElement('div');tl.className='tl'
+    const no=document.createElement('div');no.className='pageno';no.textContent=`第 ${n} / ${PAGE_COUNT} 页`
+    wrap.append(canvas,tl,no);host.append(wrap);io.observe(wrap)
+    wrap._render=async()=>{
+      const page=await DOC.getPage(n)
+      const vp=page.getViewport({scale:base*2})
+      canvas.width=vp.width;canvas.height=vp.height
+      await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise
+      const tc=await page.getTextContent()
+      const txt=(tc.items.map(it=>it.str+(it.hasEOL?'\n':'')).join('')).replace(/[ \t]+\n/g,'\n')
+      wrap._text=txt
+      tl.innerHTML=''
+      tl.style.setProperty('--scale-factor',String(base*2))
+      try{
+        const layer=new pdfjsLib.TextLayer({textContentSource:tc,container:tl,viewport:page.getViewport({scale:base*2})})
+        await layer.render()
+      }catch{}
+      if(bilOn)fillBilingual(wrap,n,txt)
+    }
+  }
+}
+
+function currentPage(){
+  const pgs=[...document.querySelectorAll('.pg')]
+  let n=1
+  for(let i=0;i<pgs.length;i++)if(pgs[i].getBoundingClientRect().top<260)n=i+1
+  return Math.min(n,PAGE_COUNT||1)
+}
+let progressTimer=0
+function saveProgressDebounced(){
+  clearTimeout(progressTimer)
+  progressTimer=setTimeout(()=>{
+    if(!CURRENT||!PAGE_COUNT)return
+    notes.progress[CURRENT.slug]=currentPage()
+    notes.lastAt=Date.now();saveNotes();updateNav()
+  },400)
+}
+function updateNav(){
+  if(!PAGE_COUNT)return
+  const n=currentPage()
+  $('pageSlider').value=n
+  $('navInfo').textContent=`${n} / ${PAGE_COUNT}`
+}
+$('pages').addEventListener('scroll',()=>{saveProgressDebounced();updateNav()},{passive:true})
+function jumpToPage(n){
+  n=Math.max(1,Math.min(PAGE_COUNT||1,n))
+  const wraps=[...document.querySelectorAll('.pg')]
+  const host=$('pages')
+  if(wraps[n-1]&&host){
+    host.scrollTop=wraps[n-1].offsetTop-8
+    $('pageSlider').value=n
+    $('navInfo').textContent=`${n} / ${PAGE_COUNT}`
+    requestAnimationFrame(updateNav)
+  }
+}
+$('pageSlider').addEventListener('input',e=>{jumpToPage(Number(e.target.value))})
+$('prevBtn').addEventListener('click',()=>jumpToPage(currentPage()-1))
+$('nextBtn').addEventListener('click',()=>jumpToPage(currentPage()+1))
+$('fabBtn').addEventListener('click',()=>jumpToPage(notes.progress[CURRENT?.slug]||currentPage()))
+$('backBtn').addEventListener('click',()=>{
+  $('reader').classList.remove('open');$('navBar').classList.remove('show');$('fabBtn').classList.remove('show')
+  if(CURRENT){notes.progress[CURRENT.slug]=currentPage();saveNotes()}
+  DOC=null;renderLibrary()
+})
+$('statusBtn').addEventListener('click',()=>{
+  if(!CURRENT)return
+  const order=['unread','reading','read']
+  const next=order[(order.indexOf(statusOf(CURRENT))+1)%3]
+  notes.statuses[CURRENT.slug]=next;saveNotes()
+  $('statusBtn').textContent=STATUS_LABEL[next]
+  toast(`标记为「${STATUS_LABEL[next]}」`)
+})
+
+// 缩放
+$('zoomIn').addEventListener('click',()=>{zoomK=Math.min(2.4,zoomK+.2);if(CURRENT){const keep=currentPage();renderAll().then(()=>jumpToPage(keep))}})
+$('zoomOut').addEventListener('click',()=>{zoomK=Math.max(.6,zoomK-.2);if(CURRENT){const keep=currentPage();renderAll().then(()=>jumpToPage(keep))}})
+
+// ============ 全文对照 ============
+const bilCache=new Map()
+async function fillBilingual(wrap,num,text){
+  if(wrap._bilDone)return
+  wrap._bilDone=true
+  const txt=(text??wrap._text??'').trim()
+  if(!txt)return
+  const key=`${CURRENT.slug}:${num}`
+  let pairs=bilCache.get(key)
+  if(!pairs){
+    const sentences=txt.replace(/[ \t]+/g,' ').split(/(?<=[.!?。！？；;])\s*/)
+    pairs=[];let cur=''
+    for(const sn of sentences){
+      if(cur&&cur.length+sn.length>500){pairs.push([cur.trim(),'']);cur=sn}else cur+=(cur?' ':'')+sn
+    }
+    if(cur.trim())pairs.push([cur.trim(),''])
+    pairs=pairs.slice(0,16);bilCache.set(key,pairs)
+  }
+  const host=document.createElement('div');host.className='bil-host';wrap.after(host)
+  for(const pair of pairs){
+    const el=document.createElement('div');el.className='bil'
+    const s=document.createElement('div');s.className='src';s.textContent=pair[0]
+    const d=document.createElement('div');d.className='dst';d.textContent=pair[1]||'…'
+    el.append(s,d);host.append(el)
+    if(!pair[1]){try{pair[1]=await translateText(pair[0]);d.textContent=pair[1]}catch(e){d.textContent='⚠ '+String(e).slice(0,80)}}
+  }
+}
+$('bilBtn').addEventListener('click',()=>{
+  bilOn=!bilOn;$('bilBtn').classList.toggle('on',bilOn)
+  if(bilOn&&CURRENT){
+    const wraps=[...document.querySelectorAll('.pg')]
+    let n=1
+    for(let i=0;i<wraps.length;i++)if(wraps[i].getBoundingClientRect().top<260)n=i+1
+    const wrap=wraps[n-1]
+    if(wrap){wrap._bilDone=false;fillBilingual(wrap,n,wrap._text);toast('对照开启：往后翻页自动逐段翻译')}
+  }else{
+    document.querySelectorAll('.bil-host').forEach(h=>h.remove())
+    document.querySelectorAll('.pg').forEach(w=>{w._bilDone=false})
+  }
+})
+
+// ============ 划词 ============
+document.addEventListener('selectionchange',()=>{
+  const sel=window.getSelection(),bar=$('hlbar')
+  const text=sel&&sel.toString().trim()
+  if(!CURRENT||!text||text.length<4||!$('reader').classList.contains('open')){bar.style.display='none';return}
+  const r=sel.getRangeAt(0).getBoundingClientRect()
+  bar.style.display='flex'
+  bar.style.left=Math.max(10,Math.min(window.innerWidth-260,r.left+r.width/2-110))+'px'
+  bar.style.top=Math.max(60,r.top-50)+'px'
+  $('hlText').textContent=text.slice(0,24)+(text.length>24?'…':'')
+  bar._text=text
+})
+$('hlAdd').addEventListener('click',()=>{
+  const text=$('hlbar')._text||''
+  if(!text||!CURRENT)return
+  notes.highlights.push({slug:CURRENT.slug,page:currentPage(),text:text.slice(0,500)})
+  saveNotes();$('hlbar').style.display='none';window.getSelection().removeAllRanges()
+  toast('已加入标注')
+})
+$('hlTr').addEventListener('click',async()=>{
+  const text=$('hlbar')._text||''
+  $('hlbar').style.display='none'
+  if(!text)return
+  toast('翻译中…')
+  try{toast((await translateText(text)).slice(0,160))}catch{toast('翻译失败')}
+})
+$('hlAsk').addEventListener('click',()=>{
+  const text=$('hlbar')._text||''
+  $('hlbar').style.display='none'
+  if(text)openAI(text)
+})
+
+// ============ 弹层 ============
+function openSheet(html){
+  closeSheets()
+  const s=document.createElement('div');s.className='sheet open';s.innerHTML=html
+  document.body.append(s);return s
+}
+function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.remove())}
+document.addEventListener('click',e=>{if(e.target.classList?.contains('sheet'))e.target.remove()})
+
+// 目录
+$('tocBtn').addEventListener('click',async()=>{
+  if(!DOC)return
+  const sheet=openSheet('<h3>目录与跳转</h3>')
+  sheet.innerHTML=`<div class="field"><label>跳转到页（1-${PAGE_COUNT}）</label><input id="pgJump" type="number" min="1" max="${PAGE_COUNT}" value="${currentPage()}"></div>`
+  const ol=await DOC.getOutline().catch(()=>[])
+  if(ol&&ol.length)sheet.insertAdjacentHTML('beforeend','<div class="hint" style="border:none;padding:4px 0 8px">书签目录</div>')
+  const list=document.createElement('div')
+  for(const it of ol??[]){
+    let pg=0
+    try{
+      const dest=typeof it.dest==='string'?await DOC.getDestination(it.dest):it.dest
+      if(dest?.length)pg=(await DOC.getPageIndex(dest[0]))+1
+    }catch{}
+    const row=document.createElement('div');row.className='qa-msg';row.style.cursor='pointer'
+    row.textContent=it.title||'(无标题)'
+    if(pg){
+      const b=document.createElement('span');b.className='badge';b.textContent='p.'+pg
+      row.append(b)
+      row.addEventListener('click',()=>{closeSheets();jumpToPage(pg)})
+    }
+    list.append(row)
+  }
+  if(!list.children.length)list.innerHTML='<div class="empty">没有目录书签，可用文内搜索</div>'
+  sheet.append(list)
+  sheet.querySelector('#pgJump').addEventListener('keydown',e=>{
+    if(e.key==='Enter'){closeSheets();jumpToPage(Number(e.target.value))}
+  })
+})
+
+// 缩略图
+$('thumbsBtn').addEventListener('click',async()=>{
+  if(!DOC)return
+  const sheet=openSheet(`<h3>缩略图 · ${PAGE_COUNT} 页</h3><div class="thumb-grid" id="thumbGrid"></div>`)
+  const grid=sheet.querySelector('#thumbGrid')
+  const io=new IntersectionObserver(entries=>{
+    for(const en of entries){
+      if(!en.isIntersecting)continue
+      io.unobserve(en.target)
+      const el=en.target,n=Number(el.dataset.n)
+      void (async()=>{
+        const page=await DOC.getPage(n)
+        const v1=page.getViewport({scale:1})
+        const scale=Math.min(1,240/v1.width)
+        const v=page.getViewport({scale})
+        const c=el.querySelector('canvas')
+        c.width=v.width;c.height=v.height
+        await page.render({canvasContext:c.getContext('2d'),viewport:v}).promise
+      })()
+    }
+  },{root:sheet,rootMargin:'300px 0px'})
+  for(let n=1;n<=PAGE_COUNT;n++){
+    const el=document.createElement('div');el.className='thumb';el.dataset.n=n
+    el.innerHTML=`<canvas></canvas><div class="n">${n}</div>`
+    el.addEventListener('click',()=>{closeSheets();jumpToPage(n)})
+    grid.append(el);io.observe(el)
+  }
+})
+
+// 文内搜索
+$('searchBtn').addEventListener('click',async()=>{
+  if(!DOC)return
+  const sheet=openSheet(`<h3>文内搜索</h3><div class="field"><input id="docQ" placeholder="在全文中搜索…"></div><div id="searchResults"><div class="empty">${paperTextCache?'输入关键词':'正在提取全文…'}</div></div>`)
+  if(!paperTextCache){
+    paperTextCache=[]
+    for(let n=1;n<=PAGE_COUNT;n++){
+      const pg=await DOC.getPage(n)
+      const tc=await pg.getTextContent()
+      paperTextCache.push(tc.items.map(it=>it.str+(it.hasEOL?' ':'')).join(' '))
+    }
+  }
+  const results=sheet.querySelector('#searchResults')
+  const run=()=>{
+    const q=sheet.querySelector('#docQ').value.trim().toLowerCase()
+    if(!q){results.innerHTML='<div class="empty">输入关键词</div>';return}
+    const hits=[]
+    for(let n=0;n<paperTextCache.length;n++){
+      const lower=paperTextCache[n].toLowerCase()
+      let idx=lower.indexOf(q)
+      while(idx>=0&&hits.length<50){
+        const start=Math.max(0,idx-40),end=Math.min(paperTextCache[n].length,idx+q.length+60)
+        hits.push({page:n+1,snippet:paperTextCache[n].slice(start,end)})
+        idx=lower.indexOf(q,idx+q.length)
+      }
+    }
+    if(!hits.length){results.innerHTML='<div class="empty">没有匹配</div>';return}
+    results.innerHTML=hits.map(h=>`<div class="search-result" data-p="${h.page}"><div class="p">第 ${h.page} 页</div><div class="t">…${esc(h.snippet)}…</div></div>`).join('')
+    results.querySelectorAll('.search-result').forEach(el=>el.addEventListener('click',()=>{closeSheets();jumpToPage(Number(el.dataset.p))}))
+  }
+  sheet.querySelector('#docQ').addEventListener('input',()=>{clearTimeout(sheet._t);sheet._t=setTimeout(run,300)})
+  sheet.querySelector('#docQ').focus()
+})
+
+// 标注列表
+$('hlListBtn').addEventListener('click',()=>{
+  if(!CURRENT)return
+  const hls=notes.highlights.filter(h=>h.slug===CURRENT.slug)
+  const sheet=openSheet(`<h3>标注 · ${hls.length} 条</h3><div id="hlList">${hls.length?'':'<div class="empty">暂无标注，阅读时长按选中文字即可标注</div>'}</div>`)
+  const list=sheet.querySelector('#hlList')
+  hls.forEach((h,i)=>{
+    const el=document.createElement('div');el.className='hl-item'
+    el.innerHTML=`<div class="p">第 ${h.page} 页</div><div>${esc(h.text)}</div><button class="x" data-i="${notes.highlights.indexOf(h)}">×</button>`
+    el.addEventListener('click',e=>{
+      if(e.target.classList.contains('x')){
+        notes.highlights.splice(Number(e.target.dataset.i),1);saveNotes();closeSheets();$('hlListBtn').click();return
+      }
+      closeSheets();jumpToPage(h.page)
+    })
+    list.append(el)
+  })
+})
+
+// 笔记
+$('notesBtn').addEventListener('click',()=>{
+  if(!CURRENT)return
+  const val=notes.notes[CURRENT.slug]||''
+  const sheet=openSheet(`<h3>本篇笔记</h3><div class="field"><textarea id="noteTa" rows="8" placeholder="用 Markdown 记录想法、疑问和待办…">${esc(val)}</textarea></div><div class="row2"><button class="btn primary" id="noteSave">保存</button><button class="btn" id="noteClear">清空</button></div>`)
+  sheet.querySelector('#noteSave').addEventListener('click',()=>{
+    notes.notes[CURRENT.slug]=sheet.querySelector('#noteTa').value;saveNotes();sheet.remove();toast('笔记已保存')
+  })
+  sheet.querySelector('#noteClear').addEventListener('click',()=>{
+    notes.notes[CURRENT.slug]='';saveNotes();sheet.remove();toast('笔记已清空')
+  })
+})
+
+// ============ 专注计时（25 分钟阅读 + 5 分钟休息） ============
+let focus={running:false,phase:'reading',remain:25*60,timer:null,seconds:0}
+function focusRender(){
+  const m=Math.floor(focus.remain/60),s=focus.remain%60
+  const pct=100-focus.remain/(focus.phase==='reading'?1500:300)*100
+  const sheet=document.querySelector('.sheet')
+  if(!sheet)return
+  const ring=sheet.querySelector('.focus-ring')
+  if(ring){
+    ring.style.setProperty('--pct',pct+'%')
+    sheet.querySelector('.time').textContent=`${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
+    sheet.querySelector('.phase').textContent=focus.phase==='reading'?'专注阅读':'休息一下'
+    sheet.querySelector('#focusToggle').textContent=focus.running?'暂停':'开始'
+  }
+}
+$('focusBtn').addEventListener('click',()=>{
+  const sheet=openSheet(`<h3>阅读专注</h3>
+    <div class="focus-ring" style="--pct:0%"><div class="inner"><div class="time">25:00</div><div class="phase">专注阅读</div></div></div>
+    <div class="row2"><button class="btn primary" id="focusToggle">${focus.running?'暂停':'开始'}</button><button class="btn" id="focusReset">重置</button></div>
+    <div class="hint">25 分钟专注阅读 + 5 分钟休息。计时期间自动累计本篇阅读时长，可随时暂停；最小化 App 也会继续计时。</div>`)
+  sheet.querySelector('#focusToggle').addEventListener('click',()=>{
+    focus.running=!focus.running
+    if(focus.running&&!focus.timer){
+      focus.timer=setInterval(()=>{
+        if(!focus.running)return
+        focus.remain--
+        if(focus.phase==='reading'&&focus.seconds<Number.MAX_SAFE_INTEGER){focus.seconds++;trackRead()}
+        if(focus.remain<=0){
+          if(focus.phase==='reading'){focus.phase='break';focus.remain=300;toast('专注结束，休息 5 分钟')}
+          else{focus.phase='reading';focus.remain=1500;toast('休息结束，继续专注')}
+        }
+        focusRender()
+      },1000)
+    }
+    focusRender()
+  })
+  sheet.querySelector('#focusReset').addEventListener('click',()=>{
+    focus.running=false;clearInterval(focus.timer);focus.timer=null
+    focus.phase='reading';focus.remain=1500;focusRender();toast('已重置')
+  })
+  focusRender()
+})
+function trackRead(){
+  if(!CURRENT)return
+  notes.readSeconds[CURRENT.slug]=(notes.readSeconds[CURRENT.slug]||0)+1
+  if(focus.seconds%30===0)saveNotes()
+}
+
+// ============ AI ============
+function openAI(prefill=''){
+  if(!CURRENT)return toast('先打开一篇文献')
+  const sheet=openSheet(`
+    <h3>AI 问答 — ${esc(CURRENT.title.slice(0,30))}…</h3>
+    <div id="qaLog"></div>
+    <div class="field"><textarea id="qaQ" rows="2" placeholder="这篇的核心结论是什么？">${esc(prefill)}</textarea></div>
+    <div class="row2"><button class="btn primary" id="qaSend">提问</button><button class="btn" id="sumBtn">结构化精读</button></div>
+    <div class="hint">${hasLLM()?`当前引擎：${esc(cfg().model)}`:'未配置 AI 接口：问答 / 精读不可用；划词与对照翻译仍可免 Key 使用。在设置里填 Base / Key / Model 即可启用。'}</div>`)
+  sheet.querySelector('#qaQ').focus()
+  sheet.querySelector('#qaSend').addEventListener('click',async()=>{
+    const q=sheet.querySelector('#qaQ').value.trim(),log=sheet.querySelector('#qaLog')
+    if(!q)return
+    if(!hasLLM()){log.innerHTML='<div class="qa-msg">请先在设置里配置 AI 接口</div>';return}
+    log.insertAdjacentHTML('beforeend',`<div class="qa-msg user">${esc(q)}</div><div class="qa-msg">思考中…</div>`)
+    sheet.querySelector('#qaSend').disabled=true
+    try{
+      const pages=[]
+      for(let i=1;i<=Math.min(PAGE_COUNT,30);i++){
+        const pg=await DOC.getPage(i),tc=await pg.getTextContent()
+        pages.push(tc.items.map(it=>it.str).join(' '))
+      }
+      const ans=await llmOnce([
+        {role:'system',content:'你是严谨的学术问答助手。仅依据给定论文正文回答，标注页码如 [3]；中文回答；术语首次出现给英文；论文未覆盖的明确说明。'},
+        {role:'user',content:`【论文：${CURRENT.title}】\n${pages.join('\n\n').slice(0,90000)}\n\n【问题】${q}`}
+      ])
+      log.lastElementChild.textContent=ans
+    }catch(e){log.lastElementChild.textContent='⚠ '+String(e).slice(0,180)}
+    sheet.querySelector('#qaSend').disabled=false
+  })
+  sheet.querySelector('#sumBtn').addEventListener('click',async()=>{
+    if(!hasLLM())return toast('请先在设置里配置 AI 接口')
+    const log=sheet.querySelector('#qaLog')
+    log.insertAdjacentHTML('beforeend','<div class="qa-msg">正在结构化精读…</div>')
+    try{
+      const pages=[]
+      for(let i=1;i<=Math.min(PAGE_COUNT,30);i++){
+        const pg=await DOC.getPage(i),tc=await pg.getTextContent()
+        pages.push(tc.items.map(it=>it.str).join(' '))
+      }
+      const ans=await llmOnce([
+        {role:'system',content:'输出严格 JSON（无围栏）：{"summary":"150字内小结","problem":"","method":"","dataset":"","metrics":"","results":"","limitations":"","novelty":"","future":""}，论文没有的字段写"未提及"。'},
+        {role:'user',content:`【${CURRENT.title}】\n${pages.join('\n').slice(0,90000)}`}
+      ])
+      let text=ans.trim().replace(/^```(?:json)?/i,'').replace(/```$/,'')
+      let obj=null
+      try{obj=JSON.parse(text)}catch{
+        const s=text.indexOf('{'),e=text.lastIndexOf('}')
+        if(s>=0&&e>s)obj=JSON.parse(text.slice(s,e+1))
+      }
+      if(obj){
+        notes.summaries[CURRENT.slug]=obj.summary||'';saveNotes()
+        const fields=[['problem','研究问题'],['method','方法'],['dataset','数据'],['metrics','指标'],['results','结果'],['limitations','局限'],['novelty','创新'],['future','方向']]
+        log.lastElementChild.innerHTML=`<b>${esc(obj.summary||'')}</b>`+fields.map(([k,l])=>obj[k]&&obj[k]!=='未提及'?`<div style="margin-top:6px"><b>${l}：</b>${esc(obj[k])}</div>`:'').join('')
+        toast('精读结果已保存')
+      }else{log.lastElementChild.textContent=text.slice(0,2000)}
+    }catch(e){log.lastElementChild.textContent='⚠ '+String(e).slice(0,180)}
+  })
+}
+$('aiBtn').addEventListener('click',()=>openAI())
+
+// ============ 导出 / 打开 ============
+function buildExportJson(){
+  return JSON.stringify({
+    app:'CSPAPER-Mobile',exportedAt:new Date().toISOString(),
+    highlights:notes.highlights,
+    statuses:Object.entries(notes.statuses).map(([slug,status])=>({slug,status})),
+    summaries:Object.entries(notes.summaries).map(([slug,summary])=>({slug,summary})),
+    notes:Object.entries(notes.notes).map(([slug,text])=>({slug,text})),
+    progress:Object.entries(notes.progress).map(([slug,page])=>({slug,page})),
+    readSeconds:Object.entries(notes.readSeconds).map(([slug,seconds])=>({slug,seconds}))
+  })
+}
+$('exportBtn').addEventListener('click',async()=>{
+  const name=`CSPAPER-阅读数据-${new Date().toISOString().slice(0,10)}.csnotes.json`
+  const json=buildExportJson()
+  if(BRIDGE){
+    try{BRIDGE.saveExport(name,json);toast('已导出并发送，可发回电脑端合并');return}catch{}
+  }
+  try{await navigator.clipboard.writeText(json);toast('导出内容已复制到剪贴板，粘贴发回电脑端')}
+  catch{
+    const blob=new Blob([json],{type:'application/json'})
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()
+    toast('已导出文件')
+  }
+})
+
+async function openPackBuffer(buf,{persist=true}={}){
+  toast('正在读取数据包…')
+  bilCache.clear()
+  ZIPBUF=buf
+  ZIPFILES=await readZip(buf)
+  const libRaw=sliceFile(buf,ZIPFILES['library.json'])
+  LIB=JSON.parse(new TextDecoder().decode(libRaw))
+  $('exportBtn').style.display=''
+  document.title=`CSPAPER Mobile · ${LIB.papers.length} 篇`
+  renderLibrary()
+  toast(`已载入 ${LIB.papers.length} 篇文献`)
+  if(persist)void persistPack(buf)
+}
+async function openPackFile(file){
+  try{
+    const buf=await file.arrayBuffer()
+    await openPackBuffer(buf)
+  }catch(err){toast(err.message||String(err))}
+}
+$('openBtn').addEventListener('click',()=>$('fileInput').click())
+$('openBtn2').addEventListener('click',()=>$('fileInput').click())
+$('fileInput').addEventListener('change',async e=>{
+  const f=e.target.files[0]
+  if(f)await openPackFile(f)
+  e.target.value=''
+})
+
+// ============ 设置 ============
+$('settingsBtn').addEventListener('click',()=>{
+  const c=cfg()
+  const sheet=openSheet(`
+    <h3>设置</h3>
+    <div class="field"><label>翻译目标语言</label><select id="stTarget">${['中文','英文','日文','韩文'].map(t=>`<option${(c.translateTarget||'中文')===t?' selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><label>AI 接口 Base（OpenAI 兼容）</label><input id="stBase" placeholder="https://open.bigmodel.cn/api/paas/v4" value="${esc(c.base??'')}"></div>
+    <div class="field"><label>API Key</label><input id="stKey" type="password" placeholder="sk-…" value="${esc(c.key??'')}"></div>
+    <div class="field"><label>模型</label><input id="stModel" placeholder="glm-4.6 / deepseek-chat / …" value="${esc(c.model??'')}"></div>
+    <div class="row2"><button class="btn primary" id="stSave">保存</button><button class="btn" id="stTest">测试连接</button></div>
+    <div class="row2"><button class="btn" id="stForget" style="color:var(--warn)">清除本地数据包</button></div>
+    <div class="hint">不配置也能用：划词与对照翻译走免费通道。配置后翻译质量更高，并解锁 AI 问答与结构化精读。Key 仅保存在本机。</div>`)
+  sheet.querySelector('#stSave').addEventListener('click',()=>{
+    saveAiCfg({base:sheet.querySelector('#stBase').value.trim(),key:sheet.querySelector('#stKey').value.trim(),model:sheet.querySelector('#stModel').value.trim(),translateTarget:sheet.querySelector('#stTarget').value})
+    sheet.remove();toast('设置已保存')
+  })
+  sheet.querySelector('#stTest').addEventListener('click',async()=>{
+    const c2={base:sheet.querySelector('#stBase').value.trim(),key:sheet.querySelector('#stKey').value.trim(),model:sheet.querySelector('#stModel').value.trim()}
+    if(!c2.base||!c2.key||!c2.model)return toast('请先填写 Base / Key / Model')
+    toast('测试中…')
+    try{
+      saveAiCfg({...c2,translateTarget:sheet.querySelector('#stTarget').value})
+      await llmOnce([{role:'user',content:'回复 ok'}])
+      toast('连接成功')
+    }catch(e){toast('失败：'+String(e).slice(0,120),3600)}
+  })
+  sheet.querySelector('#stForget').addEventListener('click',async()=>{
+    if(!confirm('确定清除本地数据包？阅读记录会保留，文献需要重新导入。'))return
+    if(BRIDGE)try{BRIDGE.clearPack()}catch{}
+    await idb.clear().catch(()=>{})
+    LIB=null;ZIPBUF=null;ZIPFILES=null
+    $('exportBtn').style.display='none'
+    document.title='CSPAPER Mobile'
+    renderLibrary()
+    sheet.remove();toast('已清除数据包')
+  })
+})
+
+// ============ 启动：恢复上次的数据包 ============
+async function init(){
+  try{await idb.open()}catch{}
+  // URL ?pack= （浏览器测试用）
+  const packParam=new URLSearchParams(location.search).get('pack')
+  if(packParam){
+    try{
+      const r=await fetch(packParam)
+      if(!r.ok)throw new Error('HTTP '+r.status)
+      await openPackBuffer(await r.arrayBuffer())
+      return
+    }catch(e){toast('读取数据包失败：'+(e.message||e))}
+  }
+  if(BRIDGE&&BRIDGE.hasPack()){
+    try{
+      const buf=await nativeLoadPack()
+      if(buf){await openPackBuffer(buf,{persist:false});return}
+    }catch(e){toast('恢复数据包失败：'+String(e).slice(0,80))}
+  }
+  try{
+    const buf=await idb.get()
+    if(buf){await openPackBuffer(buf,{persist:false});return}
+  }catch{}
+}
+void init()
+</script>
+</body>
+</html>
