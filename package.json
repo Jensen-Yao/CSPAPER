@@ -6,7 +6,7 @@
   "productName": "CSPAPER",
   "author": "Jensen-Yao",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/Jensen-Yao/CSPAPER#readme",
+  "homepage": "https://jensen-yao.github.io/CSPAPER/",
   "repository": "github:Jensen-Yao/CSPAPER",
   "scripts": {
     "dev": "electron-vite dev",

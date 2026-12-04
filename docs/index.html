@@ -1,369 +1,203 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-type="software">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CSPAPER · 本地优先的科研文献工作台 · Research OS</title>
-<meta name="description" content="CSPAPER 把 PDF 精读、划词翻译、可溯源问答、项目任务、科研日历和 Work 智能体收进同一个本地工作台。今天读什么、问什么、推进什么，打开就知道。">
-<meta name="color-scheme" content="light">
-<meta name="theme-color" content="#f4f1ea">
-<link rel="canonical" href="https://jensen-yao.github.io/CSPAPER/">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="CSPAPER">
-<meta property="og:locale" content="zh_CN">
-<meta property="og:title" content="CSPAPER · 本地优先的科研文献工作台">
-<meta property="og:description" content="PDF 精读、可溯源问答、项目任务与 Work 智能体，在同一个本地工作台里闭环。">
-<meta property="og:image" content="https://jensen-yao.github.io/CSPAPER/assets/og-banner.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="CSPAPER · 本地优先的科研文献工作台">
-<meta name="twitter:description" content="PDF 精读、可溯源问答、项目任务与 Work 智能体，在同一个本地工作台里闭环。">
-<meta name="twitter:image" content="https://jensen-yao.github.io/CSPAPER/assets/og-banner.png">
-<link rel="icon" type="image/png" href="./assets/favicon.png">
-<link rel="preload" as="font" type="font/woff2" href="./assets/fonts/serif-sc-600.woff2" crossorigin>
-<link rel="preload" as="font" type="font/woff2" href="./assets/fonts/sans-sc-400.woff2" crossorigin>
-<link rel="stylesheet" href="./assets/fonts.css">
-<link rel="stylesheet" href="./assets/landing.css">
-<script>document.documentElement.classList.add('js')</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"CSPAPER","operatingSystem":"Windows, macOS, Android","applicationCategory":"EducationalApplication","license":"https://opensource.org/licenses/Apache-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"url":"https://jensen-yao.github.io/CSPAPER/"}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSPAPER · 本地优先的科研文献工作台</title>
+  <meta name="description" content="用 CSPAPER 管理科研文献、续读 PDF、追踪引文、核对论文证据，再把下一步交给 Work。支持 Windows、macOS 与 Android。">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#f5f8ff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://jensen-yao.github.io/CSPAPER/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:site_name" content="CSPAPER">
+  <meta property="og:url" content="https://jensen-yao.github.io/CSPAPER/">
+  <meta property="og:title" content="CSPAPER · 本地优先的科研文献工作台">
+  <meta property="og:description" content="把 PDF 原文、可核验引文和项目任务留在一个工作台。">
+  <meta property="og:image" content="https://jensen-yao.github.io/CSPAPER/screenshots/hub.webp">
+  <meta property="og:image:type" content="image/webp">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="900">
+  <meta property="og:image:alt" content="CSPAPER 桌面研究台和继续阅读轮播的实际界面">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://jensen-yao.github.io/CSPAPER/screenshots/hub.webp">
+  <meta name="twitter:image:alt" content="CSPAPER 桌面研究台和继续阅读轮播的实际界面">
+  <link rel="icon" type="image/png" href="./assets/favicon.png">
+  <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/serif-sc-600.woff2" crossorigin>
+  <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/sans-sc-400.woff2" crossorigin>
+  <link rel="stylesheet" href="./assets/fonts.css">
+  <link rel="stylesheet" href="./assets/landing.css">
+  <script defer src="./assets/landing.js"></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"CSPAPER","softwareVersion":"0.26.1","operatingSystem":"Windows, macOS, Android","applicationCategory":"EducationalApplication","license":"https://opensource.org/license/apache-2-0","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"url":"https://jensen-yao.github.io/CSPAPER/"}</script>
 </head>
 <body>
-<nav class="nav" id="nav" aria-label="主导航">
-  <div class="shell nav-inner">
-    <a class="brand" href="./"><img src="./assets/brand-128.png" width="28" height="28" alt="">CSPAPER<i aria-hidden="true"></i></a>
-    <div class="nav-links">
-      <a href="#capabilities">能力</a>
-      <a href="#workflow">工作流</a>
-      <a href="#work">Work</a>
-      <a href="#gallery">界面</a>
-      <a href="#download">下载</a>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <nav class="site-nav" aria-label="主导航">
+    <div class="shell nav-inner">
+      <a class="wordmark" href="./"><img src="./assets/brand-128.png" width="34" height="34" alt="">CSPAPER</a>
+      <div class="nav-links">
+        <a href="#capabilities">阅读</a>
+        <a href="#workflow">证据</a>
+        <a href="#work">Work</a>
+        <a href="#gallery">跨设备</a>
+      </div>
+      <div class="nav-actions">
+        <a class="nav-demo" href="./demo/">在线演示</a>
+        <a class="button button-primary button-small" href="#download">下载</a>
+      </div>
     </div>
-    <div class="nav-actions">
-      <a class="btn btn-quiet btn-sm" href="./demo/">在线演示</a>
-      <a class="btn btn-ghost btn-sm" href="https://github.com/Jensen-Yao/CSPAPER" target="_blank" rel="noopener">GitHub</a>
-      <a class="btn btn-primary btn-sm" href="https://github.com/Jensen-Yao/CSPAPER/releases/latest">下载 v0.25</a>
-    </div>
-  </div>
-</nav>
+  </nav>
 
-<header class="hero">
-  <div class="shell">
-    <span class="eyebrow">v0.25 <span class="sep">/</span> Research OS <span class="sep">/</span> 本地优先</span>
-    <h1>文献读完，<br><em>研究才刚开始。</em></h1>
-    <p class="lede">CSPAPER 是本地优先的科研文献工作台。PDF 精读、整篇可溯源问答、任意网页阅读、项目任务和会续步的 Work 智能体在同一个窗口里——打开应用的第一屏，就知道今天读什么、问什么、推进什么。</p>
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="https://github.com/Jensen-Yao/CSPAPER/releases/latest">下载安装包</a>
-      <a class="btn btn-ghost" href="./demo/">进入在线演示</a>
-      <a class="btn btn-quiet" href="https://github.com/Jensen-Yao/CSPAPER" target="_blank" rel="noopener">在 GitHub 上查看源码</a>
-    </div>
-    <div class="hero-meta">
-      <span>Windows · macOS · Android</span>
-      <span>SQLite + Markdown + PDF</span>
-      <span>任意 OpenAI 兼容模型</span>
+  <main id="main" tabindex="-1">
+    <header class="hero">
+      <div class="shell">
+        <div class="hero-intro" data-enter>
+          <div>
+            <p class="eyebrow">本地优先的科研文献工作台</p>
+            <h1>文献读完，<br><em>研究才刚开始。</em></h1>
+          </div>
+          <div class="hero-action">
+            <p class="lead">把读到的原文、找到的证据和要推进的任务，留在同一个工作台。</p>
+            <div class="actions">
+              <a class="button button-primary" href="#download">选择安装包 <span aria-hidden="true">↓</span></a>
+              <a class="button button-secondary" href="./demo/">试用网页演示 <span aria-hidden="true">↗</span></a>
+            </div>
+            <p class="platform-line">Windows · macOS · Android</p>
+          </div>
+        </div>
+        <a class="screen screen-hero" href="./screenshots/hub.webp" aria-label="查看 CSPAPER 研究台完整截图">
+          <img src="./screenshots/hub.webp" width="1440" height="900" fetchpriority="high" decoding="async" alt="实际桌面研究台，居中显示当前在读论文、原文预览与进度，两侧显示其他论文">
+        </a>
+      </div>
+    </header>
+
+    <section class="section reading-section" id="capabilities" aria-labelledby="reading-title">
+      <div class="shell">
+        <div class="section-intro">
+          <div><p class="eyebrow">Paper · 阅读</p><h2 id="reading-title">接着读，就从那一页开始。</h2></div>
+          <p>研究台保留阅读的位置、队列、笔记和收藏。拖动卡片切换最近阅读的论文，打开时回到记下的页码。</p>
+        </div>
+        <div class="recording">
+          <img id="reading-recording" src="./screenshots/reading-deck-still.webp" data-recording="./screenshots/reading-deck.webp" width="1327" height="403" loading="lazy" decoding="async" alt="CSPAPER 实录，相邻论文在液态玻璃卡片组中切换">
+        </div>
+        <div class="reading-actions">
+          <button class="text-action recording-control" type="button" data-recording-control aria-controls="reading-recording" hidden>播放拖动实录 <span aria-hidden="true">▷</span></button>
+          <noscript><a class="text-action" href="./screenshots/reading-deck.webp">查看拖动实录 <span aria-hidden="true">↗</span></a></noscript>
+          <a class="text-action" href="./demo/#reader">体验阅读与原文定位 <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section evidence-section" id="workflow" aria-labelledby="evidence-title">
+      <div class="shell">
+        <div class="section-intro">
+          <div><p class="eyebrow">Paper · 证据</p><h2 id="evidence-title">顺着引文找，回到原文核对。</h2></div>
+          <p>从 DOI 或学术来源找到题录，追踪引文后再读全文。将两篇论文的同一维度放在一起，核对出处、数据划分和实验条件。</p>
+        </div>
+        <div class="evidence-pair">
+          <article class="evidence-item">
+            <h3>沿引文继续探索</h3>
+            <p>从文库 PDF 提取参考文献，也可用 OpenAlex 补充已收录关系。选择节点就能查看关联来源。</p>
+            <a class="screen preview" href="./screenshots/graph.webp" aria-label="放大引文关系图截图"><img src="./screenshots/graph.webp" width="1560" height="960" loading="lazy" decoding="async" alt="AlexNet 引文关系图及右侧 OpenAlex 关系结果列表"></a>
+          </article>
+          <article class="evidence-item">
+            <h3>把结论与原文并排</h3>
+            <p>按方法、指标等维度比较文献。点页码查看原文摘句，再决定能否直接比较。</p>
+            <a class="screen preview" href="./screenshots/compare.webp" aria-label="放大对比表与 PDF 证据截图"><img src="./screenshots/compare.webp" width="1440" height="900" loading="lazy" decoding="async" alt="AlexNet 和 ResNet 的对比结果、来源页码及右侧 PDF 原文核验"></a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section work-section" id="work" aria-labelledby="work-title">
+      <div class="shell work-layout">
+        <div class="work-copy">
+          <p class="eyebrow">Work · 项目</p>
+          <h2 id="work-title">知道今天<br>该推进哪一步。</h2>
+          <p>今日视图把待审阅的运行、到期任务和日程放在同一页。打开任务回到对应项目，完成后继续下一项。</p>
+          <p>把具体目标交给 Work 后，可以先审阅计划，再查看执行过程、来源和写回的产物。</p>
+          <a class="text-action" href="./demo/#work">试用 Work 流程演示 <span aria-hidden="true">↗</span></a>
+        </div>
+        <a class="screen work-screen" href="./screenshots/work.webp" aria-label="查看 Work 今日完整截图">
+          <img src="./screenshots/work.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Work 今日实屏，优先区显示需核对的 ImageNet 任务，旁边列出今天安排和近期截止">
+        </a>
+      </div>
+    </section>
+
+    <section class="section devices-section" id="gallery" aria-labelledby="devices-title">
+      <div class="shell">
+        <div class="section-intro">
+          <div><p class="eyebrow">桌面和 Android</p><h2 id="devices-title">换一台设备，继续手头的阅读。</h2></div>
+          <p>在桌面读 PDF、问原文、做对比。导出文献包到 Android，离线阅读和记录，再导出变更带回桌面合并。</p>
+        </div>
+        <div class="device-showcase">
+          <div class="device-desktop">
+            <h3>桌面阅读器</h3>
+            <a class="screen preview" href="./screenshots/reader.webp" aria-label="放大桌面 PDF 阅读器截图"><img src="./screenshots/reader.webp" width="1440" height="900" loading="lazy" decoding="async" alt="桌面阅读器处于第二页，可在工具栏翻页、缩放和进入引文图谱"></a>
+            <a class="text-action" href="./screenshots/hub-narrow.webp">查看窄窗深色实屏 <span aria-hidden="true">↗</span></a>
+          </div>
+          <div class="device-mobile">
+            <h3>Android 文献库与笔记</h3>
+            <div class="phone-pair">
+              <a class="phone preview" href="./screenshots/android-library.webp" aria-label="放大 Android 文献库截图"><img src="./screenshots/android-library.webp" width="1080" height="2400" loading="lazy" decoding="async" alt="Android 文献库的继续阅读、标题检索和阅读状态筛选，使用示例数据"></a>
+              <a class="phone preview" href="./screenshots/android-note.webp" aria-label="放大 Android 阅读笔记截图"><img src="./screenshots/android-note.webp" width="1080" height="2400" loading="lazy" decoding="async" alt="Android 阅读笔记，使用示例数据"></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section principles-section" id="principles" aria-labelledby="principles-title">
+      <div class="shell principles-layout">
+        <div><p class="eyebrow">本地文献库</p><h2 id="principles-title">原文和笔记，<br>随身带走。</h2></div>
+        <dl class="principles-list">
+          <div><dt>你选文献库位置</dt><dd>PDF 和 Markdown 笔记保存在本机。已有 Zotero 文献、集合和笔记可通过迁移入口带入。</dd></div>
+          <div><dt>你选模型</dt><dd>可配置 OpenAI Chat 或 Anthropic Messages 兼容服务。调用在线模型时，所选上下文会发往你配置的服务。</dd></div>
+          <div><dt>来源可检查</dt><dd>文献条目标明原文或题录状态。带页码的分析可以回到对应的 PDF 证据。</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section download-section" id="download" aria-labelledby="download-title">
+      <div class="shell download-inner">
+        <div class="section-intro">
+          <div><p class="eyebrow">CSPAPER 0.26.1</p><h2 id="download-title">为你的设备选择 CSPAPER。</h2></div>
+          <div><p>在 GitHub Releases 的资产列表中按设备选择安装包。</p><a class="button button-primary" href="https://github.com/Jensen-Yao/CSPAPER/releases/latest">打开 GitHub Releases <span aria-hidden="true">↗</span></a></div>
+        </div>
+        <ul class="download-list">
+          <li><a href="https://github.com/Jensen-Yao/CSPAPER/releases/download/v0.26.1/CSPAPER-Setup-0.26.1.exe" aria-label="下载 Windows x64 安装包"><span class="download-platform"><strong>Windows</strong><span>x64</span></span><code>CSPAPER-Setup-0.26.1.exe</code><span aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/Jensen-Yao/CSPAPER/releases/download/v0.26.1/CSPAPER-0.26.1-arm64.dmg" aria-label="下载 macOS Apple 芯片安装包"><span class="download-platform"><strong>macOS</strong><span>Apple 芯片</span></span><code>CSPAPER-0.26.1-arm64.dmg</code><span aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/Jensen-Yao/CSPAPER/releases/download/v0.26.1/CSPAPER-0.26.1.dmg" aria-label="下载 macOS Intel 芯片安装包"><span class="download-platform"><strong>macOS</strong><span>Intel 芯片</span></span><code>CSPAPER-0.26.1.dmg</code><span aria-hidden="true">↓</span></a></li>
+          <li><a href="https://github.com/Jensen-Yao/CSPAPER/releases/download/v0.26.1/CSPAPER-0.26.1-release.apk" aria-label="下载 Android 签名安装包"><span class="download-platform"><strong>Android</strong><span>7.0 及以上</span></span><code>CSPAPER-0.26.1-release.apk</code><span aria-hidden="true">↓</span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section faq-section" id="faq" aria-labelledby="faq-title">
+      <div class="shell faq-layout">
+        <h2 id="faq-title">开始前常见的问题</h2>
+        <div class="faq-list">
+          <details><summary>需要配置模型才能用吗？</summary><p>浏览文库、阅读 PDF、写笔记和管理项目可在本机使用。问答、结构化精读和 Work 运行需要配置相应的模型服务。</p></details>
+          <details><summary>怎么从 Zotero 开始？</summary><p>在桌面端研究台选择「Zotero 互通」，查看可导入的题录、原文和集合。已有 Zotero 文库可继续作为原始来源。</p></details>
+          <details><summary>手机和电脑怎么交换阅读记录？</summary><p>桌面导出文献包，在 Android 的「打开包」中导入。完成阅读或笔记后从 Android 导出变更，再在桌面合并。</p></details>
+          <details><summary>网页演示与桌面版有什么不同？</summary><p>网页使用示例数据和预设回答，演示阅读、项目和问答流程。下载应用后可以导入自己的文献、选择模型并保存到本机。</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="wordmark" href="./"><img src="./assets/brand-128.png" width="30" height="30" alt="">CSPAPER</a>
+      <nav aria-label="项目链接">
+        <a href="./demo/">在线演示</a>
+        <a href="https://github.com/Jensen-Yao/CSPAPER">GitHub 源码</a>
+        <a href="https://github.com/Jensen-Yao/CSPAPER/issues">反馈问题</a>
+      </nav>
       <span>Apache-2.0</span>
     </div>
-    <figure class="hero-shot reveal">
-      <img src="./screenshots/hub.webp" width="2880" height="1800" alt="CSPAPER 研究台：继续阅读、阅读队列、今日安排、今日任务与最近笔记" fetchpriority="high">
-      <figcaption class="hero-caption">
-        <div><b>研究台</b>打开就是今天：继续阅读、阅读队列、今日安排与到期任务。</div>
-        <div><b>记住位置</b>每篇 PDF 记住读到第几页，队列里一键开始、已读或稍后读。</div>
-        <div><b>快速记录</b><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> 随时记一条想法，自动进入笔记中心。</div>
-      </figcaption>
-    </figure>
-    <div class="proof">
-      <div><b>13</b><span>次数据库迁移，逐版校验、可回滚</span></div>
-      <div><b>98 / 98</b><span>核心与迁移回归测试</span></div>
-      <div><b>140 / 140</b><span>真实 Electron 界面回归，无渲染异常</span></div>
-      <div><b>3</b><span>个平台：Windows、macOS、Android</span></div>
-    </div>
-  </div>
-</header>
-
-<main>
-  <section class="section" id="capabilities">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">Capabilities · 能力</div>
-          <h2>从导入到产出，<br>一条线走完。</h2>
-          <p>阅读、证据、笔记、日程和智能体产物共用同一套本地数据。每个结论都能回到论文页、精确选区、笔记或网页来源。</p>
-        </div>
-        <div class="idx">01 / 06</div>
-      </div>
-      <div class="caps reveal">
-        <a class="cap" href="./demo/#hub">
-          <span class="n">01</span>
-          <h3>研究台</h3>
-          <p>打开就知道今天做什么：继续阅读、阅读队列、今日日程与到期任务、最近笔记与会话，全部来自当前工作区的真实记录。</p>
-          <span class="tag">PAPER</span>
-        </a>
-        <a class="cap" href="./demo/#reader">
-          <span class="n">02</span>
-          <h3>PDF 精读</h3>
-          <p>多标签、目录、页内查找、续读记忆；划词即翻译、解释或高亮。读文献专属番茄钟与喝水、活动提醒，离开阅读自动暂停。</p>
-          <span class="tag">PAPER</span>
-        </a>
-        <a class="cap" href="./demo/#chat">
-          <span class="n">03</span>
-          <h3>可溯源问答</h3>
-          <p>对当前论文提问时整篇正文进入上下文，长文按章节选取；回答里的每个关键论断都带页码引用，点一下回到原文并高亮精确文本。追问自动继承上下文，还能调用文献库与联网工具再回答。</p>
-          <span class="tag">PAPER</span>
-        </a>
-        <a class="cap" href="./demo/#projects">
-          <span class="n">04</span>
-          <h3>项目与任务</h3>
-          <p>把阅读、对话和成果组织成研究项目。看板拖拽换列、截止日期、关联文献，今天到期的任务会同时出现在研究台与 Work。</p>
-          <span class="tag">WORK</span>
-        </a>
-        <a class="cap" href="./demo/#work">
-          <span class="n">05</span>
-          <h3>Work 智能体</h3>
-          <p>给一个目标，它先列出可审阅的计划，再检索、读原文、读网页、写笔记、建任务、做对比表；计划执行后按结果续步。权限、技能与逐工具审批都在你手里。</p>
-          <span class="tag">WORK</span>
-        </a>
-        <a class="cap" href="./demo/#compare">
-          <span class="n">06</span>
-          <h3>多文献对比</h3>
-          <p>按研究问题、方法、结论等维度从原文提取要点并标注页码，生成可整体拖动浏览、可导出的对比表。</p>
-          <span class="tag">PAPER</span>
-        </a>
-        <a class="cap" href="#download">
-          <span class="n">07</span>
-          <h3>科研日历与专注</h3>
-          <p>月、周、日与议程视图，具体时间与重复日程；阅读、短休、长休的专注流水按工作区汇总进今日。</p>
-          <span class="tag">WORK</span>
-        </a>
-        <a class="cap" href="#download">
-          <span class="n">08</span>
-          <h3>本地优先与迁移</h3>
-          <p>文献、笔记、数据库都在你自己的文件夹里。一键从 Zotero 迁移，DOI、arXiv、知网等站点脚本与浏览器插件随时补充。</p>
-          <span class="tag">DATA</span>
-        </a>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="workflow">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">Workflow · 工作流</div>
-          <h2>一天的研究，这样推进。</h2>
-          <p>不是把功能堆在一起，而是让每一步都接得上：读到的变成问得出的，问到的变成记得住的，记下的变成能交付的。</p>
-        </div>
-        <div class="idx">02 / 06</div>
-      </div>
-      <div class="flow reveal">
-        <div class="step"><span class="n">01</span><h3>今天做什么</h3><p>研究台汇总继续阅读、阅读队列、日程与到期任务。</p></div>
-        <div class="step"><span class="n">02</span><h3>读什么</h3><p>PDF 精读，划词即译；番茄钟与喝水提醒帮你保持专注。</p></div>
-        <div class="step"><span class="n">03</span><h3>问什么</h3><p>对当前论文或全库提问，回答带页码，点一下回到原文。</p></div>
-        <div class="step"><span class="n">04</span><h3>记什么</h3><p>高亮、笔记与快速记录自动归档，随时从研究台找回。</p></div>
-        <div class="step"><span class="n">05</span><h3>产出什么</h3><p>对比表、综述提纲、项目任务；交给 Work 继续推进。</p></div>
-      </div>
-      <div class="duo">
-        <figure class="figure reveal">
-          <img src="./screenshots/reader.webp" width="2880" height="1800" decoding="async" alt="阅读器：PDF 划词高亮与右侧问答，回答带页码引用">
-          <figcaption><span><b>阅读器</b> · 划词高亮，侧栏问答直接引用当前论文</span><span>Paper</span></figcaption>
-        </figure>
-        <figure class="figure reveal">
-          <img src="./screenshots/chat.webp" width="2880" height="1800" decoding="async" alt="文献问答：跨全库提问，回答含表格与来源引用">
-          <figcaption><span><b>文献问答</b> · 跨库提问，表格与要点都标注来源</span><span>Paper</span></figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="section dark" id="work">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">Work · 智能体</div>
-          <h2>给一个目标，<br>它先列计划，再动手。</h2>
-          <p>Work 把“读、查、写”变成可审阅的步骤，执行完再根据结果决定要不要续一步。每一步工具调用都能展开查看参数与结果，产物写回你的文献库，重启后继续。</p>
-        </div>
-        <div class="idx">03 / 06</div>
-      </div>
-      <div class="work-grid">
-        <ul class="work-list reveal">
-          <li><span class="n">01</span><div><b>先计划，后执行，再续步</b><span>计划可审阅、可修改；检索到文献后再逐篇精读，每一步都有参数与结果记录。</span></div></li>
-          <li><span class="n">02</span><div><b>读网页与真实产物</b><span>任意网页、PDF、GitHub 与 arXiv 链接都能读懂；对比表、笔记、综述、任务直接写回文献库。</span></div></li>
-          <li><span class="n">03</span><div><b>可控</b><span>技能与模板、模型与思考强度、执行权限与逐工具审批。</span></div></li>
-          <li><span class="n">04</span><div><b>可自动化</b><span>定时任务与每日文献日报，失败自动重试并保留恢复点。</span></div></li>
-        </ul>
-        <div class="work-shot reveal">
-          <img src="./screenshots/work-dark.webp" width="2880" height="1800" decoding="async" alt="Work 任务视图：计划、工具调用与最终报告（深色主题）">
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="gallery">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">Interface · 界面</div>
-          <h2>每一屏，都为<br>长时间使用而设计。</h2>
-          <p>统一的字体、间距与状态色，深浅两套主题；侧栏与面板都能拖动调宽，标签、集合这些附属区随时可以收起。</p>
-        </div>
-        <div class="idx">04 / 06</div>
-      </div>
-      <div class="gallery">
-        <figure class="figure reveal">
-          <img src="./screenshots/projects.webp" width="2880" height="1800" loading="lazy" decoding="async" alt="Work 项目与任务看板">
-          <figcaption><span><b>项目看板</b> · 待办 / 进行中 / 已完成，拖拽换列</span><span>Work</span></figcaption>
-        </figure>
-        <figure class="figure reveal">
-          <img src="./screenshots/compare.webp" width="2880" height="1800" loading="lazy" decoding="async" alt="多文献对比表">
-          <figcaption><span><b>对比表</b> · 按维度提取要点，页码角标回到原文</span><span>Paper</span></figcaption>
-        </figure>
-        <figure class="figure reveal">
-          <img src="./screenshots/today.webp" width="2880" height="1800" loading="lazy" decoding="async" alt="Work 今日科研台与任务">
-          <figcaption><span><b>今日科研</b> · 专注、日程、继续阅读与到期任务</span><span>Work</span></figcaption>
-        </figure>
-        <figure class="figure reveal">
-          <img src="./screenshots/notes.webp" width="2880" height="1800" loading="lazy" decoding="async" alt="笔记中心">
-          <figcaption><span><b>笔记中心</b> · 全库笔记、划词标注与独立笔记</span><span>Paper</span></figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="principles">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">Principles · 原则</div>
-          <h2>你的文献库，<br>始终是你的。</h2>
-        </div>
-        <div class="idx">05 / 06</div>
-      </div>
-      <div class="principles reveal">
-        <div class="principle">
-          <div class="k">Local first</div>
-          <h3>本地优先</h3>
-          <p>PDF、Markdown 笔记、SQLite 与向量索引都保存在本机。浏览器插件、Word 引文助手和桌面端只通过 127.0.0.1 通信；文件写入带操作日志与备份，崩溃后不会静默重放。</p>
-        </div>
-        <div class="principle">
-          <div class="k">Traceable</div>
-          <h3>可溯源</h3>
-          <p>回答的每个关键论断都绑定到持久化的来源：页码、精确选区、笔记或网页。原文改动后会提示版本差异；题录条目只用于元数据，不会被当成全文结论。</p>
-        </div>
-        <div class="principle">
-          <div class="k">Your model</div>
-          <h3>模型自选</h3>
-          <p>任意 OpenAI 兼容接口，内置智谱、DeepSeek、通义、Kimi、OpenAI、Gemini、Ollama 等预设。思考强度跟随每个模型的能力档案，可在对话里直接新增档位。</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="download">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">Download · 下载</div>
-          <h2>装好就能用。</h2>
-          <p>安装包由 GitHub Actions 构建并发布到 Releases。首次启动选择文献库文件夹、粘贴一个模型 Key 即可；也可以直接从源码运行。</p>
-        </div>
-        <div class="idx">06 / 06</div>
-      </div>
-      <div class="downloads reveal">
-        <a class="download" href="https://github.com/Jensen-Yao/CSPAPER/releases/latest">
-          <span class="os">Windows</span>
-          <span class="meta">Windows 10 / 11 · x64 · NSIS</span>
-          <p>安装、升级与卸载流程纳入自动化回归。首次运行如遇 SmartScreen，选择“仍要运行”。</p>
-          <span class="link">下载 Setup 安装包</span>
-        </a>
-        <a class="download" href="https://github.com/Jensen-Yao/CSPAPER/releases/latest">
-          <span class="os">macOS</span>
-          <span class="meta">Apple Silicon · Intel · DMG</span>
-          <p>提供 arm64 与 x64 两种镜像。首次打开可右键应用，选择“打开”。</p>
-          <span class="link">下载 DMG</span>
-        </a>
-        <a class="download" href="https://github.com/Jensen-Yao/CSPAPER/releases/latest">
-          <span class="os">Android</span>
-          <span class="meta">Android 7.0+ · APK</span>
-          <p>导出移动端数据包后在手机上阅读与记笔记，再把数据合并回桌面端。</p>
-          <span class="link">下载 APK</span>
-        </a>
-      </div>
-      <div class="terminal reveal" aria-label="从源码运行">
-<div><span class="c"># 从源码运行（Node 20+）</span></div>
-<div><span class="p">$</span> git clone https://github.com/Jensen-Yao/CSPAPER.git</div>
-<div><span class="p">$</span> cd CSPAPER <span class="c">&amp;&amp;</span> npm ci</div>
-<div><span class="p">$</span> npm run rebuild</div>
-<div><span class="p">$</span> npm run dev</div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="faq">
-    <div class="shell">
-      <div class="section-head reveal">
-        <div>
-          <div class="k">FAQ · 常见问题</div>
-          <h2>使用之前，<br>你可能想问。</h2>
-        </div>
-      </div>
-      <div class="faq reveal">
-        <details open>
-          <summary>我的文献和数据会上传到哪里？</summary>
-          <p>文献、PDF、笔记、会话、向量索引和工具记录都保存在本机，默认放在你选择的文献库文件夹与用户数据目录。只有在发起提问或翻译时，相关的文本片段才会发送给你配置的模型服务；不配置 Key 也能阅读、做笔记和整理文献。</p>
-        </details>
-        <details>
-          <summary>支持哪些模型服务？</summary>
-          <p>任何 OpenAI 兼容接口都可以接入，内置智谱、DeepSeek、通义、Kimi、OpenAI、Gemini、OpenRouter、Ollama、LM Studio 等预设。每个服务商独立保存 Key、Base URL、模型列表与能力档案；嵌入默认可用本地模型，不必上传数据。</p>
-        </details>
-        <details>
-          <summary>能直接从 Zotero 迁移吗？</summary>
-          <p>可以。CSPAPER 能读取 Zotero 的数据目录，把分类、标签、笔记与 PDF 附件迁移进本地文献库；没有 PDF 的条目保留为“题录”，并标注“无原文”，拿到 PDF 后替换文件即可升级为全文。</p>
-        </details>
-        <details>
-          <summary>回答里的引用可信吗？</summary>
-          <p>回答只依据检索到的来源与上下文生成，每个关键论断后紧跟引用角标。点开角标会跳回论文页并高亮精确文本；原文被修改后会提示版本差异，来源不足时模型会明确说明而不是编造。</p>
-        </details>
-        <details>
-          <summary>CSPAPER 免费吗？</summary>
-          <p>CSPAPER 以 Apache-2.0 许可开源，安装包免费。模型调用费用取决于你选择的服务商，本地模型（如 Ollama、LM Studio）不产生费用。</p>
-        </details>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="footer">
-  <div class="shell foot-grid">
-    <div>
-      <a class="brand" href="./"><img src="./assets/brand-128.png" width="24" height="24" alt="">CSPAPER<i aria-hidden="true"></i></a>
-      <p style="margin:12px 0 0;max-width:460px">面向中文科研场景的本地 AI 文献工作台。PDF 渲染由 pdf.js 提供，AI 运行时基于 Vercel AI SDK，学术元数据来自 Crossref、OpenAlex 与 arXiv 公开接口。</p>
-    </div>
-    <div class="foot-links">
-      <a href="https://github.com/Jensen-Yao/CSPAPER" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://github.com/Jensen-Yao/CSPAPER/releases" target="_blank" rel="noopener">Releases</a>
-      <a href="https://github.com/Jensen-Yao/CSPAPER/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">架构文档</a>
-      <a href="./demo/">在线演示</a>
-      <a href="https://github.com/Jensen-Yao/CSPAPER/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
-    </div>
-  </div>
-</footer>
-
-<script>
-(function () {
-  var nav = document.getElementById('nav')
-  var onScroll = function () { nav.classList.toggle('scrolled', window.scrollY > 8) }
-  window.addEventListener('scroll', onScroll, { passive: true }); onScroll()
-  var items = document.querySelectorAll('.reveal')
-  if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    items.forEach(function (item) { item.classList.add('in') }); return
-  }
-  var observer = new IntersectionObserver(function (entries) {
-    entries.forEach(function (entry) {
-      if (entry.isIntersecting) { entry.target.classList.add('in'); observer.unobserve(entry.target) }
-    })
-  }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 })
-  items.forEach(function (item) { observer.observe(item) })
-})()
-</script>
+  </footer>
 </body>
 </html>

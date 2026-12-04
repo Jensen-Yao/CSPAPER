@@ -2,39 +2,42 @@ plugins {
     id 'com.android.application'
 }
 
-def mobileTypefaces = layout.buildDirectory.dir('generated/mobileTypefaces')
-def syncMobileTypefaces = tasks.register('syncMobileTypefaces', Sync) {
-    from(rootProject.file('../mobile/typefaces'))
-    into(mobileTypefaces.map { it.dir('www/typefaces') })
+def mobileAssets = layout.buildDirectory.dir('generated/mobileAssets')
+def syncMobileAssets = tasks.register('syncMobileAssets', Sync) {
+    from(rootProject.file('../mobile')) {
+        include 'index.html', 'offline.js', 'vendor/**', 'typefaces/**'
+    }
+    into(mobileAssets.map { it.dir('www') })
 }
 
-// 读取签名配置（密钥库随仓库分发，保证后续 APK 可平滑升级）
+// 本地构建从忽略的配置文件读取口令，发布运行器从 Actions secrets 注入。
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('keystore.properties')
 if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
+def signingPassword = System.getenv('ANDROID_STORE_PASSWORD') ?: keystoreProperties['STORE_PASS']
 
 android {
     namespace 'com.jensenyao.cspaper'
     compileSdk 35
-    sourceSets.main.assets.srcDir(mobileTypefaces)
+    sourceSets.main.assets.srcDir(mobileAssets)
 
     defaultConfig {
         applicationId "com.jensenyao.cspaper"
         minSdk 24
         targetSdk 35
-        versionCode 27
-        versionName "0.26.0"
+        versionCode 28
+        versionName "0.26.1"
     }
 
     signingConfigs {
         release {
-            if (keystoreProperties['STORE_PASS']) {
+            if (signingPassword) {
                 storeFile rootProject.file('cspaper-release.jks')
-                storePassword keystoreProperties['STORE_PASS']
+                storePassword signingPassword
                 keyAlias 'cspaper'
-                keyPassword keystoreProperties['STORE_PASS']
+                keyPassword signingPassword
             }
         }
     }
@@ -42,7 +45,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (keystoreProperties['STORE_PASS']) {
+            if (signingPassword) {
                 signingConfig signingConfigs.release
             }
         }
@@ -67,7 +70,7 @@ android {
     }
 }
 
-tasks.named('preBuild').configure { dependsOn(syncMobileTypefaces) }
+tasks.named('preBuild').configure { dependsOn(syncMobileAssets) }
 
 // AndroidX 只为 FileProvider；WebView / pdf.js 全部内置，无其他第三方依赖
 dependencies {

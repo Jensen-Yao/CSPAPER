@@ -1,10 +1,10 @@
-/* CSPAPER 在线演示：沿用桌面应用的视觉语言（宣纸 / 浓墨 / 朱砂）。 */
+/* CSPAPER 网页演示的蓝白配色。 */
 :root{
-  --bg:#fdfcf9;--bg2:#f4f1ea;--bg3:#ebe7dd;--bg4:#e0dbcf;
-  --border:rgba(42,36,26,.11);--border-lit:rgba(42,36,26,.2);
-  --text:#221f1a;--text-dim:#7d766a;
-  --accent:#9e3b2f;--accent2:#7c2d24;--accent-soft:rgba(158,59,47,.09);
-  --ok:#4a7c59;--warn:#a8761d;--danger:#d5606c;
+  --bg:#fff;--bg2:#f2f6fc;--bg3:#e8eff9;--bg4:#dce7f7;
+  --border:#dbe5f2;--border-lit:#bdcde2;
+  --text:#13233b;--text-dim:#54647b;
+  --accent:#1461d4;--accent2:#104da9;--accent-soft:#eaf2ff;
+  --ok:#236b47;--warn:#80520e;--danger:#af304a;
   --radius-sm:6px;--radius:10px;--radius-lg:14px;
   --shadow-sm:0 1px 3px rgba(30,10,18,.07);--shadow:0 12px 32px rgba(30,10,18,.13),0 2px 8px rgba(30,10,18,.06);
   --speed:.13s;
@@ -14,7 +14,7 @@
 }
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;background:#e7e2d8;color:var(--text);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+body{margin:0;background:#eaf1fb;color:var(--text);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
 button:disabled{cursor:default}
@@ -24,18 +24,20 @@ svg{flex:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* ---------- 演示控制条 ---------- */
-.demo-bar{position:sticky;top:0;z-index:100;height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;background:#17150f;color:#ede7da}
+.demo-bar{position:sticky;top:0;z-index:100;height:48px;display:flex;align-items:center;gap:12px;padding:0 16px;background:#142540;color:#eff5ff}
 .demo-bar .brand{display:inline-flex;align-items:center;gap:8px;font-weight:700;letter-spacing:.08em;font-size:13px;white-space:nowrap}
 .demo-bar .brand img{width:22px;height:22px}
-.demo-badge{padding:2px 8px;border:1px solid rgba(237,231,218,.22);border-radius:4px;font-size:11px;color:#a69d8c;white-space:nowrap}
+.demo-badge{padding:2px 8px;border:1px solid #586e92;border-radius:4px;font-size:11px;color:#d3e2fa;white-space:nowrap}
+.demo-disclosure{margin:0;padding:8px 16px;color:var(--text-dim);background:var(--bg);border-bottom:1px solid var(--border);font-size:12px}
+.demo-disclosure a{color:var(--accent2);text-decoration:underline;text-underline-offset:3px}
 .demo-tabs{display:flex;gap:2px;margin:0 auto;overflow-x:auto;scrollbar-width:none}
 .demo-tabs::-webkit-scrollbar{display:none}
-.demo-tabs button{height:30px;padding:0 12px;border:0;border-radius:5px;background:transparent;color:#a69d8c;font-size:13px;white-space:nowrap}
-.demo-tabs button:hover{color:#ede7da;background:rgba(237,231,218,.08)}
-.demo-tabs button[aria-selected=true]{background:#ede7da;color:#17150f;font-weight:600}
+.demo-tabs button{height:30px;padding:0 12px;border:0;border-radius:5px;background:transparent;color:#c5d5ef;font-size:13px;white-space:nowrap}
+.demo-tabs button:hover{color:#fff;background:rgb(216 230 255 / 10%)}
+.demo-tabs button[aria-selected=true]{background:#eff5ff;color:#14335f;font-weight:600}
 .demo-cta{height:30px;display:inline-flex;align-items:center;padding:0 12px;border-radius:5px;background:#1558c0;color:#fff;font-size:13px;font-weight:600;white-space:nowrap}
 .stage{padding:12px 16px 16px}
-.app{position:relative;display:flex;flex-direction:column;height:calc(100dvh - 88px);min-height:600px;max-width:1680px;margin:0 auto;background:var(--bg2);border:1px solid #cfc7b8;border-radius:10px;overflow:hidden;box-shadow:0 30px 70px -30px rgba(28,25,21,.45)}
+.app{position:relative;display:flex;flex-direction:column;height:calc(100dvh - 120px);min-height:600px;max-width:1680px;margin:0 auto;background:var(--bg2);border:1px solid var(--border-lit);border-radius:10px;overflow:hidden;box-shadow:0 27px 60px -28px rgb(34 67 112 / 35%)}
 
 /* ---------- 应用外壳 ---------- */
 .tb{position:relative;height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--border)}

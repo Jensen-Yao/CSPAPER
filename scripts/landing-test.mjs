@@ -3,22 +3,25 @@
 import { chromium } from 'playwright-core'
 import http from 'node:http'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const DOCS = path.resolve('docs')
-const OUT = path.resolve('ui-audit/landing')
-fs.mkdirSync(OUT, { recursive: true })
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'cspaper-landing-'))
 const MIME = { '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2' }
 const server = http.createServer((req, res) => {
-  let target = decodeURIComponent(req.url.split('?')[0])
+  const requestPath = decodeURIComponent(req.url.split('?')[0])
+  if (!requestPath.startsWith('/CSPAPER/')) { res.writeHead(404); res.end('not found'); return }
+  let target = requestPath.slice('/CSPAPER/'.length)
+  if (!target) target = 'index.html'
   if (target.endsWith('/')) target += 'index.html'
   const file = path.join(DOCS, target)
   if (!file.startsWith(DOCS) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end('not found'); return }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' })
   fs.createReadStream(file).pipe(res)
 })
-await new Promise(resolve => server.listen(8124, '127.0.0.1', resolve))
-const BASE = 'http://127.0.0.1:8124'
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const BASE = `http://127.0.0.1:${server.address().port}/CSPAPER`
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 const broken = []
 const errors = []
@@ -36,6 +39,11 @@ try {
   await page.goto(BASE + '/')
   await settle(page)
   check('landing renders the hero headline', (await page.locator('h1').first().innerText()).includes('文献读完'))
+  await page.keyboard.press('Tab')
+  check('landing has a keyboard skip link', await page.getByRole('link', { name: '跳到主要内容' }).evaluate(node => node === document.activeElement))
+  await page.keyboard.press('Enter')
+  check('skip link focuses the main landmark', await page.locator('main').evaluate(node => node === document.activeElement))
+  await page.evaluate(() => window.scrollTo(0, 0))
   check('landing bundles its own webfonts', await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('600 40px "CSP Serif"') && document.fonts.check('400 14px "CSP Sans"') && document.fonts.check('12px "CSP Mono"') }))
   await page.screenshot({ path: path.join(OUT, 'landing-hero.png') })
   const sections = ['#capabilities', '#workflow', '#work', '#gallery', '#principles', '#download', '#faq']
@@ -58,6 +66,21 @@ try {
   await page.screenshot({ path: path.join(OUT, 'landing-download.png') })
   const demoLink = await page.locator('a[href="./demo/"]').count()
   check('landing links to the new online demo', demoLink >= 2)
+  const assets = await page.locator('.download-list a').evaluateAll(links => links.map(link => link.getAttribute('href')))
+  const releasePath = 'https://github.com/Jensen-Yao/CSPAPER/releases/download/v0.26.1/'
+  check('landing names all four v0.26.1 assets precisely', JSON.stringify(assets) === JSON.stringify([
+    'CSPAPER-Setup-0.26.1.exe', 'CSPAPER-0.26.1-arm64.dmg', 'CSPAPER-0.26.1.dmg', 'CSPAPER-0.26.1-release.apk'
+  ].map(name => releasePath + name)))
+  check('local section links resolve', await page.evaluate(() => [...document.querySelectorAll('a[href^="#"]')].every(link => document.querySelector(link.getAttribute('href')))))
+  const play = page.getByRole('button', { name: '播放拖动实录' })
+  check('product recording starts paused', (await page.locator('#reading-recording').getAttribute('src')).endsWith('reading-deck-still.webp'))
+  await play.click()
+  await page.waitForFunction(() => {
+    const preview = document.getElementById('reading-recording')
+    return preview.complete && preview.naturalWidth > 0 && preview.currentSrc.endsWith('reading-deck.webp')
+  })
+  await page.getByRole('button', { name: '停止播放' }).click()
+  check('the recording can be stopped', (await page.locator('#reading-recording').getAttribute('src')).endsWith('reading-deck-still.webp'))
   await page.close()
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -65,6 +88,12 @@ try {
   await settle(phone)
   check('landing has no horizontal overflow at 390', (await overflow(phone)) <= 1)
   await phone.screenshot({ path: path.join(OUT, 'landing-mobile.png') })
+  await phone.locator('#download').scrollIntoViewIfNeeded()
+  await phone.screenshot({ path: path.join(OUT, 'landing-mobile-download.png') })
+  for (const width of [768, 1024]) {
+    await phone.setViewportSize({ width, height: 900 })
+    check(`landing has no horizontal overflow at ${width}`, (await overflow(phone)) <= 1)
+  }
   await phone.close()
 
   // ---------- 在线演示 ----------
@@ -74,6 +103,7 @@ try {
   await demo.goto(BASE + '/demo/')
   await settle(demo)
   check('demo opens on the research hub', await demo.locator('.research-hub .rh-hero h1').isVisible() && (await demo.locator('.rh-metrics > div').count()) === 4)
+  check('demo identifies sample documents and scripted replies', (await demo.locator('.demo-disclosure').innerText()).includes('示例文献和预设回答'))
   check('demo offers seven views', (await demo.locator('.demo-tabs button').count()) === 7)
   await demo.screenshot({ path: path.join(OUT, 'demo-hub.png') })
   await demo.getByRole('button', { name: '快速记录', exact: true }).click()
@@ -140,6 +170,9 @@ try {
   await legacy.goto(BASE + '/demo.html')
   await legacy.waitForURL(url => url.pathname.endsWith('/demo/'), { timeout: 10000 })
   check('legacy /demo.html redirects to /demo/', legacy.url().endsWith('/demo/'))
+  await legacy.goto(BASE + '/demo.html#reader')
+  await legacy.waitForURL(url => url.pathname.endsWith('/demo/') && url.hash === '#reader')
+  check('legacy demo links preserve the requested view', await legacy.getByRole('tab', { name: '阅读器' }).getAttribute('aria-selected') === 'true')
   await legacy.close()
 
   check('no failed requests', broken.length === 0)

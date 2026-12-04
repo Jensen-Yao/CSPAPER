@@ -86,8 +86,7 @@ app.whenReady().then(async()=>{
   const db=store.getDb(),one=fixture('one')
   await test('brand assets derive from one canonical source',()=>{
     const project=process.cwd()
-    const source=fs.readFileSync(path.join(project,'build/icon-需要替换成ico.png'))
-    assert.equal(fs.readFileSync(path.join(project,'build/icon.png')).equals(source),true)
+    const source=fs.readFileSync(path.join(project,'build/icon.png'))
     assert.equal(fs.readFileSync(path.join(project,'src/renderer/src/assets/brand-icon.png')).equals(source),true)
     assert.ok(fs.statSync(path.join(project,'build/icon.ico')).size>70000)
     assert.ok(fs.statSync(path.join(project,'build/icon.icns')).size>70000)
