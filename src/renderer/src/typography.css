@@ -1,0 +1,34 @@
+@font-face {
+  font-family: 'CSPaper Sans';
+  src: url('/typefaces/SourceHanSansCN-VF.ttf.woff2') format('woff2');
+  font-weight: 250 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'CSPaper Serif';
+  src: url('/typefaces/SourceHanSerifCN-VF.ttf.woff2') format('woff2');
+  font-weight: 250 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'CSPaper Small Song';
+  src: local('方正小标宋简体'), local('FZXiaoBiaoSong-B05S'), local('方正小标宋_GBK');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'CSPaper Reading Kai';
+  src: url('/typefaces/reading-kai.woff2') format('woff2');
+  font-display: swap;
+}
+:root {
+  --sans: 'CSPaper Sans', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --serif: 'Times New Roman', 'CSPaper Serif', 'Songti SC', serif;
+  --display: 'Times New Roman', 'CSPaper Small Song', 'CSPaper Serif', 'Songti SC', serif;
+  --kai: 'Times New Roman', 'KaiTi', '方正楷体_GBK', 'Kaiti SC', 'CSPaper Reading Kai', 'CSPaper Serif', serif;
+}
+body,input,button,textarea,select { font-family: var(--sans); }
+.wb-today-head h1,.project-board-head h1,.project-board-head h2,.chat-hero .headline,.rh-hero h1 { font-family:var(--display); }
+.wb-today-card h2,.paper-item .t,.card-title,.pd-title,.note-title,.cmp-title-text,
+.cmp-panel-paper,.cg-selection strong,.cmp-panel-head h2,.cmp-diff-head h2,.ws-results-head h2,
+.ws-platform-head h2 { font-family:var(--serif); }
+.bubble blockquote,.note-hl-text,.notes-view blockquote,.cmp-findings blockquote p,.desk-note-excerpt { font-family:var(--kai); }

@@ -13,12 +13,14 @@ interface Props {
   initialCats: string[]
   onClose: () => void
   onFinished: () => void
+  onOpenSync: () => void
 }
 
 type Phase = 'detecting' | 'pick' | 'list' | 'importing' | 'done'
+const sameSource=(a:{key:string;scope?:string},b:{key:string;scope?:string}):boolean=>a.key===b.key&&(a.scope??'')===(b.scope??'')
 
-// Zotero 导入弹窗：自动探测数据目录 → 列出带 PDF 附件的条目（默认全选）→ 沿用/调整分类 → 导入
-export default function ZoteroImportDialog({ initialCats, onClose, onFinished }: Props): JSX.Element {
+// 预览本地 Zotero 库并允许用户选择导入哪些条目。
+export default function ZoteroImportDialog({ initialCats, onClose, onFinished, onOpenSync }: Props): JSX.Element {
   const [phase, setPhase] = useState<Phase>('detecting')
   const [error, setError] = useState('')
   const [dataDir, setDataDir] = useState('')
@@ -82,7 +84,7 @@ export default function ZoteroImportDialog({ initialCats, onClose, onFinished }:
     () =>
       window.api.onZoteroFile((o: ZoteroOutcome) => {
         setRows((rs) => {
-          const idx = rs.findIndex((r) => r.item.key === o.key && (r.status === 'pending' || r.status === 'working'))
+          const idx = rs.findIndex((r) => sameSource(r.item,o) && (r.status === 'pending' || r.status === 'working'))
           if (idx < 0) return rs
           const next = [...rs]
           next[idx] = { ...next[idx], status: o.ok ? (o.skipped ? 'skipped' : 'done') : 'failed', error: o.error }
@@ -103,11 +105,10 @@ export default function ZoteroImportDialog({ initialCats, onClose, onFinished }:
     setPhase('importing')
     setProgress({ done: 0, total: sel.length })
     void window.api
-      .zoteroImport(sel.map((r) => ({ key: r.item.key, category: r.cat })))
+      .zoteroImport(sel.map((r) => ({ key: r.item.key, scope:r.item.scope, category: r.cat })))
       .then((outs) => {
-        const selectedRows=rows.filter((row) => sel.some((item) => item.item.key===row.item.key))
-        const withPdf=outs.filter((o) => o.ok && selectedRows.some((row) => row.item.key===o.key && row.item.pdf)).length
-        const records=outs.filter((o) => o.ok && selectedRows.some((row) => row.item.key===o.key && !row.item.pdf)).length
+        const withPdf=outs.filter((o) => o.ok&&!o.skipped && sel.some((row) => sameSource(row.item,o) && row.item.pdf)).length
+        const records=outs.filter((o) => o.ok&&!o.skipped && sel.some((row) => sameSource(row.item,o) && !row.item.pdf)).length
         const ok = outs.filter((o) => o.ok && !o.skipped).length
         const skip = outs.filter((o) => o.skipped).length
         const fail = outs.length - ok - skip
@@ -138,6 +139,9 @@ export default function ZoteroImportDialog({ initialCats, onClose, onFinished }:
         </div>
 
         <div className="import-body">
+          <div className="import-cat-hint">
+            <button className="btn ghost" disabled={phase === 'importing'} onClick={onOpenSync}>Web 同步与笔记回传设置</button>
+          </div>
           {phase === 'detecting' && <div className="import-cat-hint">正在查找 Zotero 数据目录…</div>}
 
           {phase === 'pick' && (
@@ -160,11 +164,11 @@ export default function ZoteroImportDialog({ initialCats, onClose, onFinished }:
             <>
               <div className="import-cat-hint">
                 在 <b>{dataDir}</b> 找到 {rows.length} 篇文献（含 PDF {rows.filter((r) => r.item.pdf).length} 篇；无 PDF 的会生成题录页，拿到原文后替换 paper.pdf 即可）。
-                分类默认沿用 Zotero 的分类，可逐行修改。
+                同步导入可读取的 Zotero 笔记与 PDF 标注摘录。默认沿用 Zotero 分类。
               </div>
               <div className="import-queue">
                 {rows.map((r, i) => (
-                  <div key={r.item.key} className={`import-row-wrap ${r.status}`}>
+                  <div key={`${r.item.scope??''}:${r.item.key}`} className={`import-row-wrap ${r.status}`}>
                     <div className={`import-row ${r.status}`}>
                       <input
                         type="checkbox"

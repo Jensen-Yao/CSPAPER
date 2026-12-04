@@ -96,7 +96,7 @@
 .chat-tools li button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; padding: 4px 6px; border-radius: 8px; color: var(--text); cursor: pointer; font: inherit; }
 .chat-tools li button:hover { background: var(--bg-hover, rgba(0,0,0,0.04)); }
 .chat-tools li.fail button { color: var(--danger); }
-.chat-tool-state { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; align-items: center; justify-content: center; font-size: 11px; background: var(--accent); color: #fff; flex: none; }
+.chat-tool-state { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; align-items: center; justify-content: center; font-size: 11px; background: var(--accent); color: var(--on-accent); flex: none; }
 .chat-tool-state.bad { background: var(--danger); }
 .chat-tools li.running .chat-tool-state { background: var(--text-dim); }
 .chat-tools b { font-weight: 600; flex: none; }

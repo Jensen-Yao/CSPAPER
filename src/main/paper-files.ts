@@ -32,6 +32,13 @@ export function paperFiles(pdf: string, slug?: string): { md: string; csl: strin
   return paperFilesFromEntries(pdf,slug,new Set(entries),pdfs.length,notes)
 }
 
+export function storedPaperSourceUrl(row: { csl: string | null; path: string; slug: string }): string | undefined {
+  try {
+    const data = JSON.parse(row.csl ?? fs.readFileSync(paperFiles(row.path, row.slug).csl, 'utf8')) as { URL?: unknown }
+    return typeof data?.URL === 'string' ? data.URL : undefined
+  } catch { return undefined }
+}
+
 export function ownsPaperDirectory(pdf: string, library: string): boolean {
   const root = fs.existsSync(path.join(library, 'papers')) ? path.join(library, 'papers') : library
   const rel = path.relative(root, pdf)

@@ -1,43 +1,24 @@
-import { notesFromMarkdown, readPaperMarkdown, replaceMarkdownNotes } from './paper-files'
+import { zoteroSelection } from '../shared/zotero-link'
+import { parseFrontmatter, notesFromMarkdown, readPaperMarkdown, replaceMarkdownNotes } from './paper-files'
 import { runFileOperation } from './operations/journal'
 // AI 洞察：文献卡片小结、多篇对比表格（可追溯引用）、深度搜索、对比表导出
 import fs from 'node:fs'
 import path from 'node:path'
-import { dialog, BrowserWindow } from 'electron'
 import { getDb, getSettings, scanLibraryAsync } from './db'
-import { modelJobText, streamModelJob } from './chat/jobs'
-import { comparisonPrompt, deepReadingPrompt, synthesisPrompt } from './chat/prompts'
+import { randomUUID } from 'node:crypto'
+import { ensureWorkspace, getWorkspace } from './workspaces'
+import { documentVersion } from './chat/context'
+import { jobModelBinding, modelJobText, streamModelJob, type ModelJobOptions } from './chat/jobs'
+import { deepReadingPrompt, synthesisPrompt } from './chat/prompts'
 import { generateStructured, isEmptyField } from './chat/structured'
 import { z } from 'zod'
 import { extractPagesCached } from './ingest'
 import { findCategoryDir, nextCategoryDir } from './import'
 
-export interface CompareCell {
-  t: string
-  p: number | null // 出处页码（可点击跳回原文）
-}
-
-export interface CompareData {
-  paperIds: number[]
-  dimensions: string[]
-  fields?: string[] // 基础字段列（直接提取，无需 AI）
-  cells: Record<string, Record<string, CompareCell[]>>
-}
-
-export interface CompareTable {
-  id: number
-  title: string
-  data: CompareData
-  created_at: string
-}
-
-const DEFAULT_DIMENSIONS = ['研究问题', '研究成果']
-const DEFAULT_FIELDS = ['作者', '期刊名称']
-
 /** Section-aware page selection for long papers: keep the opening, pages that open a methods / experiments / results / conclusion section, and the end. */
 export function selectPages(pages:string[],budgetChars=90000):Array<{page:number;text:string}> {
   if(pages.join('').length<=budgetChars)return pages.map((text,index)=>({page:index+1,text}))
-  const sectionPattern=/(^|\n)\s*(\d{1,2}\.?\s+)?(abstract|introduction|related work|background|method|methods|methodology|approach|experiment|experiments|experimental setup|evaluation|results|discussion|limitation|conclusion|conclusions|摘要|引言|相关工作|方法|实验|结果|评估|讨论|局限|结论)\b/i
+  const sectionPattern=/(^|\n)\s*(\d{1,2}\.?\s+)?(abstract|introduction|related work|background|method|methods|methodology|approach|experiment|experiments|experimental setup|evaluation|results|discussion|limitation|conclusion|conclusions|摘要|引言|相关工作|方法|实验|结果|评估|讨论|局限|结论)(?=[^\p{L}\p{N}]|$)/iu
   const keep=new Set<number>([0,1,pages.length-2,pages.length-1])
   pages.forEach((text,index)=>{if(sectionPattern.test(text))keep.add(index)})
   let used=0
@@ -50,104 +31,8 @@ export function selectPages(pages:string[],budgetChars=90000):Array<{page:number
   return selected.map(index=>({page:index+1,text:pages[index]}))
 }
 
-const cellsSchema=z.record(z.string(),z.array(z.object({t:z.string(),p:z.number().nullable().optional()})).default([]))
 const extractSchema=z.object({summary:z.string().default(''),problem:z.string().default(''),method:z.string().default(''),dataset:z.string().default(''),metrics:z.string().default(''),results:z.string().default(''),limitations:z.string().default(''),novelty:z.string().default(''),future:z.string().default('')})
 const EXTRACT_LABELS:Record<string,string[]>={summary:['小结','卡片小结','摘要'],problem:['研究问题','问题'],method:['方法','方法路线','技术路线'],dataset:['数据集','数据与对象','实验对象'],metrics:['评价指标','指标'],results:['核心结果','结果','主要结论'],limitations:['局限','局限性'],novelty:['创新点','创新'],future:['未来方向','可跟进的方向','未来工作']}
-
-const parseData = (raw: string): CompareData => {
-  const d = JSON.parse(raw || '{}') as Partial<CompareData>
-  return {
-    paperIds: Array.isArray(d.paperIds) ? d.paperIds : [],
-    dimensions: Array.isArray(d.dimensions) && d.dimensions.length ? d.dimensions : [...DEFAULT_DIMENSIONS],
-    fields: Array.isArray(d.fields) ? d.fields : [...DEFAULT_FIELDS],
-    cells: d.cells && typeof d.cells === 'object' ? d.cells : {}
-  }
-}
-
-export function listCompare(): CompareTable[] {
-  const rows = getDb().prepare('SELECT id, title, data, created_at FROM compare_tables ORDER BY id DESC').all() as Array<{
-    id: number
-    title: string
-    data: string
-    created_at: string
-  }>
-  return rows.map((r) => ({ id: r.id, title: r.title, data: parseData(r.data), created_at: r.created_at }))
-}
-
-export function createCompare(title?: string): CompareTable {
-  const db = getDb()
-  const n = (db.prepare('SELECT COUNT(*) AS n FROM compare_tables').get() as { n: number }).n
-  const t = title?.trim() || `对比表 ${n + 1}`
-  const r = db.prepare("INSERT INTO compare_tables(title, data) VALUES(?, '{}')").run(t)
-  return { id: Number(r.lastInsertRowid), title: t, data: parseData('{}'), created_at: new Date().toISOString() }
-}
-
-export function deleteCompare(id: number): boolean {
-  getDb().prepare('DELETE FROM compare_tables WHERE id=?').run(id)
-  return true
-}
-
-export function saveCompare(id: number, data: CompareData): CompareData {
-  getDb().prepare('UPDATE compare_tables SET data=? WHERE id=?').run(JSON.stringify(data), id)
-  return data
-}
-
-// ---------- AI 生成：单篇 × 多维度 要点（带页码出处） ----------
-export async function generateCells(
-  paperId: number,
-  dimensions: string[],
-  send?: (ev: string, p: unknown) => void,
-  signal?: AbortSignal
-): Promise<Record<string, CompareCell[]>> {
-  const db = getDb()
-  const paper = db.prepare('SELECT id, slug, title, path FROM active_papers WHERE id=?').get(paperId) as
-    | { id: number; slug: string; title: string; path: string }
-    | undefined
-  if (!paper) throw new Error('论文不存在')
-  send?.('compare:progress', { paperId, phase: 'reading' })
-  let pages: string[] = []
-  try {
-    pages = await extractPagesCached(paper.path)
-  } catch {
-    pages = []
-  }
-  if (pages.length === 0) throw new Error('无法读取论文正文（题录占位页或 PDF 损坏）')
-  // 长文分批：超出单次预算的论文按页切成多批（每批 ≤ 60k 字符）分别抽取，再按维度合并去重。
-  const all = pages.map((text, index) => ({ page: index + 1, text }))
-  const batches: Array<Array<{ page: number; text: string }>> = []
-  let batch: Array<{ page: number; text: string }> = [], size = 0
-  for (const item of all) {
-    if (batch.length && size + item.text.length > 60000) { batches.push(batch); batch = []; size = 0 }
-    batch.push(item); size += item.text.length
-  }
-  if (batch.length) batches.push(batch)
-  const cells: Record<string, CompareCell[]> = {}
-  const seen = new Map<string, Set<string>>()
-  for (const dim of dimensions) { cells[dim] = []; seen.set(dim, new Set()) }
-  for (const [index, part] of batches.entries()) {
-    send?.('compare:progress', { paperId, phase: 'thinking', batch: index + 1, batches: batches.length })
-    const marked = part.map((item) => `【第${item.page}页】\n${item.text}`).join('\n\n')
-    const prompt = comparisonPrompt(paper.title, dimensions)
-    const result = await generateStructured({ prompt: [...prompt.slice(0, 1), { role: 'user', content: marked }], schema: cellsSchema, stream: (messages, opts) => streamModelJob(messages, { kind: 'comparison_cells', title: `对比要点：${paper.title}`, signal: signal ?? opts?.signal }) })
-    const json: Record<string, unknown> = result.ok ? (result.value as Record<string, unknown>) : result.partial
-    for (const dim of dimensions) {
-      let raw: unknown = json[dim]
-      if (typeof raw === 'string') { try { raw = JSON.parse(raw) } catch { raw = [] } }
-      const arr = Array.isArray(raw) ? (raw as Array<{ t?: unknown; p?: unknown }>) : []
-      for (const x of arr) {
-        if (!x || typeof x.t !== 'string' || !x.t.trim()) continue
-        const key = x.t.toLowerCase().replace(/[^\w\u4e00-\u9fff]/g, '').slice(0, 80)
-        if (seen.get(dim)!.has(key)) continue
-        seen.get(dim)!.add(key)
-        cells[dim].push({ t: x.t.trim(), p: Number(x.p) > 0 ? Number(x.p) : null })
-      }
-    }
-  }
-  send?.('compare:progress', { paperId, phase: 'parsing' })
-  for (const dim of dimensions) cells[dim] = cells[dim].slice(0, 8)
-  if (!dimensions.some(dim => cells[dim].length)) throw new Error('AI 没有返回任何维度的要点；请重试或更换模型')
-  return cells
-}
 
 // ---------- AI 文献卡片小结（约 150 字，研究问题/方法/核心结果） ----------
 // ---------- 深度精读：结构化抽取（v0.13） ----------
@@ -174,16 +59,37 @@ export function getExtract(paperId: number): PaperExtract | null {
   }
 }
 
+type InsightOptions = Pick<ModelJobOptions, 'modelBinding' | 'workspaceId' | 'signal'>
+function insightContext(options:InsightOptions={}, settings=getSettings()) {
+  const db=getDb()
+  const workspace=options.workspaceId ? getWorkspace(db,options.workspaceId) : ensureWorkspace(db,settings.libraryPath)
+  if (!workspace) throw new Error('原工作区不存在')
+  return {workspace, workspaceId:workspace.id, modelBinding:options.modelBinding ?? jobModelBinding(settings), signal:options.signal}
+}
+
+interface InsightPaper {
+  id:number; title:string; path:string; slug:string; source_kind:'pdf'|'record'
+  authors:string; year:number|null; summary:string|null
+}
+function insightPaper(root:string,id:number):InsightPaper {
+  const paper=getDb().prepare('SELECT id,title,path,slug,source_kind,authors,year,summary FROM papers WHERE id=? AND library_root=? AND deleted_at IS NULL').get(id,root) as InsightPaper|undefined
+  if(!paper) throw new Error('原工作区中找不到这篇论文')
+  return paper
+}
+function checkSource(root:string,paper:InsightPaper,version:string,signal?:AbortSignal):void {
+  signal?.throwIfAborted()
+  const current=insightPaper(root,paper.id)
+  if(current.path!==paper.path || documentVersion(current.path)!==version) throw new Error('论文原文已变更，请基于最新版本重试')
+}
 /**
  * 深度精读：全文（预算 ~90k 字符，远超旧版 3 页 24k）一次调用，
  * 同时产出卡片小结（兼容 papers.summary）与 8 个结构化字段（入库 paper_extract）。
  */
-export async function extractPaper(paperId: number, signal?: AbortSignal): Promise<{ summary: string; extract: PaperExtract | null }> {
+export async function extractPaper(paperId: number, signal?: AbortSignal, options:InsightOptions={}): Promise<{ summary: string; extract: PaperExtract | null }> {
   const db = getDb()
-  const paper = db.prepare('SELECT id, title, path, source_kind FROM active_papers WHERE id=?').get(paperId) as
-    | { id: number; title: string; path: string; source_kind: 'pdf' | 'record' }
-    | undefined
-  if (!paper) throw new Error('论文不存在')
+  const context=insightContext({...options,signal:signal??options.signal})
+  const paper=insightPaper(context.workspace.normalizedRoot,paperId)
+  const version=documentVersion(paper.path)
   if (paper.source_kind === 'record') throw new Error('该条目是 Zotero 题录占位，尚未导入 PDF 全文；请先补充并替换 paper.pdf，再执行深度精读')
   let pages: string[] = []
   try {
@@ -195,7 +101,7 @@ export async function extractPaper(paperId: number, signal?: AbortSignal): Promi
   const text = selected.map((item) => `【第${item.page}页】\n${item.text}`).join('\n\n')
   if (!text.trim()) throw new Error('无法读取论文正文')
   const prompt = deepReadingPrompt(paper.title, text)
-  const result = await generateStructured({ prompt, schema: extractSchema, stream: (messages, opts) => streamModelJob(messages, { kind: 'deep_reading', title: `深度精读：${paper.title}`, signal: signal ?? opts?.signal }), labels: EXTRACT_LABELS })
+  const result = await generateStructured({ prompt, schema: extractSchema, stream: (messages, opts) => streamModelJob(messages, { ...context, kind: 'deep_reading', title: `深度精读：${paper.title}`, signal: context.signal ?? opts?.signal }), labels: EXTRACT_LABELS })
   const j: Record<string, string> = result.ok ? (result.value as unknown as Record<string, string>) : result.partial
   const f = (x: unknown): string => String(x ?? '').trim().replace(/\s*\n\s*/g, ' ').slice(0, 1200)
   const fields = { problem: f(j.problem), method: f(j.method), dataset: f(j.dataset), metrics: f(j.metrics), results: f(j.results), limitations: f(j.limitations), novelty: f(j.novelty), future: f(j.future) }
@@ -213,6 +119,8 @@ export async function extractPaper(paperId: number, signal?: AbortSignal): Promi
     ...fields,
     extracted_at: new Date().toISOString().slice(0, 19).replace('T', ' ')
   }
+  checkSource(context.workspace.normalizedRoot,paper,version,context.signal)
+  db.transaction(()=> {
   db.exec(`CREATE TABLE IF NOT EXISTS paper_extract(
       paper_id INTEGER PRIMARY KEY,
       problem TEXT, method TEXT, dataset TEXT, metrics TEXT, results TEXT,
@@ -225,6 +133,8 @@ export async function extractPaper(paperId: number, signal?: AbortSignal): Promi
        novelty=excluded.novelty, future=excluded.future, extracted_at=excluded.extracted_at`
   ).run(ext)
   db.prepare('UPDATE papers SET summary=? WHERE id=?').run(summary.slice(0, 600), paperId)
+  db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)').run('extract-version:'+paperId,version)
+  })()
   return { summary, extract: ext }
 }
 
@@ -243,8 +153,9 @@ export async function extractPaperField(paperId:number,field:string,signal?:Abor
   const spec=EXTRACT_FIELDS[field]
   if(!spec)throw new Error('未知的精读字段')
   const db=getDb()
-  const paper=db.prepare('SELECT id, title, path, source_kind FROM active_papers WHERE id=?').get(paperId) as {id:number;title:string;path:string;source_kind:'pdf'|'record'}|undefined
-  if(!paper)throw new Error('论文不存在')
+  const context=insightContext({signal})
+  const paper=insightPaper(context.workspace.normalizedRoot,paperId)
+  const version=documentVersion(paper.path)
   if(paper.source_kind==='record')throw new Error('该条目是 Zotero 题录占位，没有 PDF 全文')
   let pages:string[]=[]
   try{pages=await extractPagesCached(paper.path)}catch{pages=[]}
@@ -253,8 +164,9 @@ export async function extractPaperField(paperId:number,field:string,signal?:Abor
   const out=await modelJobText([
     {role:'system',content:`你是资深科研文献分析师。只根据给出的论文正文回答一个字段，输出纯文本（不要 JSON、不要思考过程、200 字内、不要换行）；论文未提及时只回答“未提及”。字段：${spec.label}（${spec.hint}）`},
     {role:'user',content:`【标题】${paper.title}\n【正文】\n${text}`}
-  ],{kind:'field',title:`精读字段：${paper.title} · ${spec.label}`,signal})
+  ],{...context,kind:'field',title:`精读字段：${paper.title} · ${spec.label}`,signal})
   const value=out.replace(/\s*\n\s*/g,' ').trim().slice(0,1200)||'未提及'
+  checkSource(context.workspace.normalizedRoot,paper,version,signal)
   const current=getExtract(paperId)??{paper_id:paperId,problem:'',method:'',dataset:'',metrics:'',results:'',limitations:'',novelty:'',future:'',extracted_at:''}
   const next:PaperExtract={...current,[field]:value,extracted_at:new Date().toISOString().slice(0,19).replace('T',' ')}
   db.exec(`CREATE TABLE IF NOT EXISTS paper_extract(
@@ -348,82 +260,6 @@ export function deepSearch(q: string): DeepHit[] {
   return [...hits.values()].slice(0, 12)
 }
 
-// ---------- 对比表导出：Markdown / CSV（Excel 直接打开） ----------
-function buildMarkdown(title: string, paperRows: Array<Record<string, string>>, cols: string[]): string {
-  const esc = (s: string): string => s.replace(/\|/g, '\\|').replace(/\n/g, '<br>')
-  const lines = [
-    `# ${title}`,
-    '',
-    `| ${cols.join(' | ')} |`,
-    `| ${cols.map(() => '---').join(' | ')} |`
-  ]
-  for (const row of paperRows) {
-    lines.push(`| ${cols.map((c) => esc(row[c] ?? '')).join(' | ')} |`)
-  }
-  lines.push('', '> 由 CSPAPER AI 对比表生成', '')
-  return lines.join('\n')
-}
-
-function buildCsv(paperRows: Array<Record<string, string>>, cols: string[]): string {
-  const esc = (s: string): string => `"${(s ?? '').replace(/"/g, '""')}"`
-  const lines = [cols.map(esc).join(',')]
-  for (const row of paperRows) lines.push(cols.map((c) => esc(row[c] ?? '')).join(','))
-  // BOM 让 Excel 正确识别 UTF-8
-  return '\ufeff' + lines.join('\r\n')
-}
-
-export async function exportCompare(
-  id: number,
-  format: 'md' | 'csv',
-  win: BrowserWindow | null
-): Promise<void> {
-  const db = getDb()
-  const table = db.prepare('SELECT id, title, data FROM compare_tables WHERE id=?').get(id) as
-    | { id: number; title: string; data: string }
-    | undefined
-  if (!table || !win) return
-  const data = parseData(table.data)
-  const fields = data.fields ?? ['作者', '期刊名称']
-  const cols = ['标题', ...fields.filter((f) => f !== '标题'), ...data.dimensions]
-  const fieldVal = (f: string, p: { title: string; authors: string; year: number | null; venue: string; category: string }): string => {
-    switch (f) {
-      case '标题': return p.title
-      case '作者': return p.authors
-      case '期刊名称': return p.venue
-      case '发表年份': return p.year != null ? String(p.year) : ''
-      case '分类': return p.category
-      default: return ''
-    }
-  }
-  const paperRows: Array<Record<string, string>> = []
-  for (const pid of data.paperIds) {
-    const p = db.prepare('SELECT id, slug, title, authors, year, venue, category FROM active_papers WHERE id=?').get(pid) as
-      | { id: number; slug: string; title: string; authors: string; year: number | null; venue: string; category: string }
-      | undefined
-    if (!p) continue
-    const cells = data.cells[String(pid)] ?? {}
-    const row: Record<string, string> = {}
-    for (const f of cols) row[f] = f === '标题' ? p.title : fieldVal(f, p)
-    for (const dim of data.dimensions) {
-      row[dim] = (cells[dim] ?? []).map((c) => (c.p ? `• ${c.t} [p.${c.p}]` : `• ${c.t}`)).join('\n')
-    }
-    paperRows.push(row)
-  }
-  const ext = format === 'md' ? 'md' : 'csv'
-  const r = await dialog.showSaveDialog(win, {
-    title: '导出对比表',
-    defaultPath: `${table.title}.${ext}`,
-    filters: [{ name: format === 'md' ? 'Markdown' : 'CSV', extensions: [ext] }]
-  })
-  if (r.canceled || !r.filePath) return
-  const content =
-    format === 'md'
-      ? buildMarkdown(table.title, paperRows, cols)
-      : buildCsv(paperRows, cols)
-  fs.writeFileSync(r.filePath, content, 'utf8')
-  dialog.showMessageBox(win, { message: '对比表已导出', detail: r.filePath })
-}
-
 // ---------- 文献详情（卡片详情栏）：元数据 + 摘要抽取 + 附件清单 ----------
 export interface PaperDetail {
   id: number
@@ -442,6 +278,7 @@ export interface PaperDetail {
   files: string[]
   notesCount: number
   myNotes: string
+  zoteroLibrary: 'personal'|'group'|null
 }
 
 // ---------- AI 综合总结：map-reduce（v0.13 深度版） ----------
@@ -449,22 +286,31 @@ export interface PaperDetail {
 // reduce：各篇结构化要点 + 小结喂 LLM 综合成文
 export async function synthesizePapers(
   ids: number[],
-  send: (ev: string, payload: unknown) => void
-): Promise<{ slug: string; title: string }> {
-  const db = getDb()
-  const parts: string[] = []
-  let done = 0
-  for (const pid of ids) {
-    const row = db.prepare('SELECT id, title, authors, year, summary, path FROM active_papers WHERE id=?').get(pid) as
-      | { id: number; title: string; authors: string; year: number | null; summary: string | null; path: string }
-      | undefined
-    if (!row) continue
-    // map：优先结构化精读缓存；没有就现场深度精读（失败退回前 3 页正文）
-    let ext = getExtract(pid)
+  send: (ev: string, payload: unknown) => void,
+  options:InsightOptions={}
+): Promise<{ slug:string; title:string; skipped:Array<{id:number;title:string;reason:string}> }> {
+  const context=insightContext(options)
+  const root=context.workspace.normalizedRoot
+  const rows=[...new Set(ids)].map(id=>insightPaper(root,id))
+  const parts:string[]=[]
+  const skipped:Array<{id:number;title:string;reason:string}>=[]
+  const sources:Array<{paper:InsightPaper;version:string}>=[]
+  let done=0
+  for (const row of rows) {
+    context.signal?.throwIfAborted()
+    const pid=row.id,version=documentVersion(row.path)
+    if(row.source_kind==='record'||version==='missing') {
+      skipped.push({id:pid,title:row.title,reason:'缺少 PDF 全文'})
+      send('ai:progress',{done:++done,total:rows.length})
+      continue
+    }
+    const cached=getDb().prepare('SELECT value FROM meta WHERE key=?').get('extract-version:'+pid) as {value:string}|undefined
+    let ext=cached?.value===version ? getExtract(pid) : null
     if (!ext) {
       try {
-        ext = (await extractPaper(pid)).extract
+        ext = (await extractPaper(pid,context.signal,context)).extract
       } catch {
+        context.signal?.throwIfAborted()
         ext = null
       }
     }
@@ -481,31 +327,31 @@ export async function synthesizePapers(
       } catch {
         text = row.summary ?? ''
       }
+      if(!text.trim()) { skipped.push({id:pid,title:row.title,reason:'无法提取正文'});send('ai:progress',{done:++done,total:rows.length}); continue }
       parts.push(`【文献：${row.title}（${row.authors}，${row.year ?? ''}）】\n${text}`)
     }
+    sources.push({paper:row,version})
     done++
     send('ai:progress', { done, total: ids.length })
   }
-  if (parts.length < 2) throw new Error('至少需要 2 篇有正文的文献')
+  if (parts.length < 2) throw new Error('至少需要两篇可读取全文的文献。'+skipped.map(item=>item.title+'（'+item.reason+'）').join('、'))
   const prompt=synthesisPrompt()
-  let out = ''
-  out = await modelJobText([...prompt.slice(0,1),{role:'user',content:parts.join('\n\n')}],{kind:'synthesis',title:`综述：${ids.length} 篇`})
+  const out = await modelJobText([...prompt.slice(0,1),{role:'user',content:parts.join('\n\n')}],{...context,kind:'synthesis',title:`综述：${ids.length} 篇`})
   if (!out.trim()) throw new Error('AI 未返回内容')
 
   // 写入 md → AI 知识库分类
-  const s2 = getSettings()
-  const libPapers = path.join(s2.libraryPath, 'papers')
+  for(const source of sources) checkSource(root,source.paper,source.version,context.signal)
+  const libPapers = path.join(context.workspace.rootPath, 'papers')
   fs.mkdirSync(libPapers, { recursive: true })
   const catName = 'AI 知识库'
   let dir = findCategoryDir(libPapers, catName)
   if (!dir) dir = nextCategoryDir(libPapers, catName)
   fs.mkdirSync(dir, { recursive: true })
-  const slug = 'ai-synthesis-' + Date.now()
+  const slug = 'ai-synthesis-' + randomUUID()
   const dest = path.join(dir, slug)
-  fs.mkdirSync(dest, { recursive: true })
-  const title = `AI 综述：${ids.length} 篇文献综合分析`
-  const safe = out.replace(/"/g, "'")
-  const md = `---
+  const title = `AI 综述：${sources.length} 篇文献综合分析`
+  const bibliography=sources.map(({paper},i)=>'['+(i+1)+'] ['+paper.title.replaceAll('[','').replaceAll(']','')+'](#paper-'+paper.id+') · '+[paper.authors,paper.year].filter(Boolean).join('，')).join('\n\n')
+  const md=replaceMarkdownNotes(`---
 title: "${title}"
 authors: "CSPAPER AI"
 year: ${new Date().getFullYear()}
@@ -515,25 +361,18 @@ status: read
 ---
 
 # ${title}
-
-**综合文献：**
-${parts.map((_, i) => `- [${i + 1}] 文献 ${i + 1}`).join('\n')}
-
-${out}
-`
-  fs.writeFileSync(path.join(dest, `${slug}.md`), md, 'utf8')
-  // 综述无原文 PDF：生成题录占位页，否则 scanLibrary（按 PDF 发现条目）看不到这条知识
+`,out+'\n\n## 来源文献\n\n'+bibliography)
+  const {createPlaceholderPdf}=await import('./records')
+  const preview=await createPlaceholderPdf({title,authors:'CSPAPER AI 综述',year:new Date().getFullYear(),venue:'AI 知识库',abstract:out.slice(0,1200)})
+  const staging=fs.mkdtempSync(path.join(dir,'.synthesis-'))
   try {
-    const { createPlaceholderPdf } = await import('./records')
-    fs.writeFileSync(
-      path.join(dest, 'paper.pdf'),
-      await createPlaceholderPdf({ title, authors: 'CSPAPER AI 综述', year: new Date().getFullYear(), venue: 'AI 知识库', abstract: out.slice(0, 1200) })
-    )
-  } catch (err) {
-    console.error('[synthesis] 占位页生成失败:', String(err))
-  }
-  await scanLibraryAsync(s2.libraryPath)
-  return { slug, title }
+    fs.writeFileSync(path.join(staging,slug+'.md'),md,'utf8')
+    fs.writeFileSync(path.join(staging,'paper.pdf'),preview)
+    for(const source of sources) checkSource(root,source.paper,source.version,context.signal)
+    fs.renameSync(staging,dest)
+  } finally { fs.rmSync(staging,{recursive:true,force:true}) }
+  await scanLibraryAsync(context.workspace.rootPath,{fresh:true})
+  return { slug, title, skipped }
 }
 
 // Every note operation resolves the exact document and preserves sibling sections.
@@ -581,40 +420,38 @@ export async function paperDetail(id: number): Promise<PaperDetail | null> {
   }
   const notesCount = (db.prepare('SELECT COUNT(*) AS n FROM highlights WHERE paper_id=?').get(id) as { n: number }).n
   const chunkCount=(db.prepare('SELECT COUNT(*) AS n FROM chunks WHERE paper_id=?').get(id) as { n: number }).n
-  return { ...row, abstract, files, notesCount, chunk_count:chunkCount, myNotes: getMyNotesText(id) }
+  const markdown=readPaperMarkdown(row.path,row.slug).raw
+  const zotero=zoteroSelection(parseFrontmatter(markdown),row.slug)
+  return { ...row, abstract, files, notesCount, chunk_count:chunkCount, myNotes:notesFromMarkdown(markdown),
+    zoteroLibrary:zotero?(zotero.personal?'personal':'group'):null }
 }
 
 // ---------- 导入后自动小结队列（配置了 API Key 时） ----------
-const sumQueue: number[] = []
-let sumRunning = false
+const sumQueue:Array<{id:number;context:InsightOptions}>=[]
+let sumRunning=false
 
-export function enqueueSummaries(ids: number[], send: (ev: string, p: unknown) => void): void {
-  sumQueue.push(...ids.filter((id) => !sumQueue.includes(id)))
+export function enqueueSummaries(ids:number[],send:(ev:string,p:unknown)=>void,settings=getSettings()):void {
+  if(!ids.length)return
+  let context:InsightOptions
+  try { context=insightContext({},settings) }
+  catch(error) { for(const id of ids)send('summary:failed',{id,error:String(error)});return }
+  for(const id of ids) if(!sumQueue.some(item=>item.id===id))sumQueue.push({id,context})
   void pump(send)
 }
 
-async function pump(send: (ev: string, p: unknown) => void): Promise<void> {
-  if (sumRunning) return
-  sumRunning = true
-  let fails = 0
-  while (sumQueue.length > 0) {
-    const id = sumQueue.shift()!
-    try {
-      await summarizePaper(id)
-      fails = 0
-      send('summary:done', { id })
-      send('papers:changed', { ids: [id] })
-    } catch (err) {
-      // 单篇失败（PDF 损坏等）不连坐：上报后继续下一篇；连续 3 次失败视为配置问题，熔断整队
-      fails++
-      send('summary:failed', { id, error: String(err).slice(0, 120) })
-      if (fails >= 3) {
-        sumQueue.length = 0
-        break
-      }
+async function pump(send:(ev:string,p:unknown)=>void):Promise<void> {
+  if(sumRunning)return
+  sumRunning=true
+  try {
+    while(sumQueue.length) {
+      const {id,context}=sumQueue.shift()!
+      try {
+        await extractPaper(id,context.signal,context)
+        send('summary:done',{id})
+        send('papers:changed',{ids:[id]})
+      } catch(error) { send('summary:failed',{id,error:String(error).slice(0,200)}) }
     }
-  }
-  sumRunning = false
+  } finally {sumRunning=false}
 }
 
 // ---------- 知识网络：基于文本相似度的稀疏关联图 ----------
@@ -683,14 +520,15 @@ const cosine = (a: Map<string, number>, b: Map<string, number>): number => {
   return dot / Math.sqrt(na * nb)
 }
 
-export function knowledgeGraph(category?: string): { nodes: GraphNode[]; edges: GraphEdge[] } {
+export function knowledgeGraph(category?: string): { nodes: GraphNode[]; edges: GraphEdge[]; total: number } {
   const db = getDb()
-  // 分类筛选：空 = 全库；指定分类只在该分类内构图（跨分类硬连不相关论文反而干扰）
-  const rows = (
-    category
-      ? db.prepare('SELECT id, title, authors, summary, category, year, path FROM active_papers WHERE category=?').all(category)
-      : db.prepare('SELECT id, title, authors, summary, category, year, path FROM active_papers WHERE deleted_at IS NULL').all()
-  ) as Array<{ id: number; title: string; authors: string; summary: string | null; category: string; year: number | null; path: string }>
+  const limit = 180
+  const filter = category ? ' WHERE category=?' : ''
+  const parameters = category ? [category] : []
+  const { total } = db.prepare('SELECT COUNT(*) AS total FROM active_papers' + filter).get(...parameters) as { total: number }
+  const rows = db.prepare('SELECT id, title, summary, category, year, pvec FROM active_papers' + filter +
+    ' ORDER BY COALESCE(opened_at, added_at) DESC, id DESC LIMIT ?').all(...parameters, limit) as
+    Array<{ id: number; title: string; summary: string | null; category: string; year: number | null; pvec: Buffer | null }>
   const chunkStmt = db.prepare('SELECT text FROM chunks WHERE paper_id = ? LIMIT 40')
 
   // 词频向量
@@ -717,13 +555,11 @@ export function knowledgeGraph(category?: string): { nodes: GraphNode[]; edges: 
   // 语义向量（papers.pvec，e5 整篇向量）：有则语义相似为主(0.7)、词法为辅(0.3)，
   // 无向量库自动退化为纯词法（与旧版一致）
   const pvecs = new Map<number, Float32Array>()
-  try {
-    const pv = db.prepare('SELECT id, pvec FROM active_papers WHERE pvec IS NOT NULL').all() as Array<{ id: number; pvec: Buffer }>
-    for (const r of pv) {
-      if (r.pvec && r.pvec.byteLength >= 8) pvecs.set(r.id, new Float32Array(r.pvec.buffer, r.pvec.byteOffset, r.pvec.byteLength / 4))
+  for (const r of rows) {
+    if (r.pvec && r.pvec.byteLength >= 8 && r.pvec.byteLength % 4 === 0) {
+      const bytes = Uint8Array.from(r.pvec)
+      pvecs.set(r.id, new Float32Array(bytes.buffer))
     }
-  } catch {
-    /* pvec 列不存在（旧库）时退化词法 */
   }
 
   // 两两相似度
@@ -734,11 +570,10 @@ export function knowledgeGraph(category?: string): { nodes: GraphNode[]; edges: 
       const vb = pvecs.get(metas[j].id)
       const lex = cosine(vectors.get(metas[i].id)!, vectors.get(metas[j].id)!)
       let w: number
-      if (va && vb) {
+      if (va && vb && va.length === vb.length) {
         // 归一化向量点积即余弦
         let dot = 0
-        const n = Math.min(va.length, vb.length)
-        for (let k = 0; k < n; k++) dot += va[k] * vb[k]
+        for (let k = 0; k < va.length; k++) dot += va[k] * vb[k]
         w = Math.max(0, dot) * 0.7 + lex * 0.3
       } else {
         w = lex
@@ -787,7 +622,7 @@ export function knowledgeGraph(category?: string): { nodes: GraphNode[]; edges: 
     n.cluster = clusterMap.get(root)!
   }
 
-  return { nodes, edges: kept }
+  return { nodes, edges: kept, total }
 }
 
 // ---------- 知识体系 v0.7：关键词共现 / 作者合作 / 主题星系（对标 CiteSpace·VOSviewer 范式） ----------

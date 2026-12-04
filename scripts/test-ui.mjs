@@ -90,8 +90,14 @@ const server=http.createServer((req,res)=>{
       chunk({content:'<think>先定位方法与实验章节，再整理字段……</think>\n```json\n{"summary":"卡片小结：本文研究证据组织方法，提出可复现的文献工作流并验证其有效性。","problem":"研究问题：多文献证据如何组织与综合，", "method":"方法路线：提出结构化证据组织方法并设计对照实验。","dataset":"数据集：12 篇样本文献与 3 组对照任务。","metrics":"评价指标：可复现率与综合分析准确率。","results":"核心结果：方法在对照任务上提升了证据综合的一致性。","limitations":"未提及","novelty":"创新点：把证据组织与工具调用结合。","future":"未提及"}\n```'},'stop')
       res.end();return
     }
-    if(sys.includes('只输出 JSON')&&sys.includes('维度名')) {
-      chunk({content:JSON.stringify({'研究方法':[{t:'方法可核实',p:1}],'数据与实验':[{t:'实验证据可核实',p:1}],'核心结论':[{t:'结论可核实',p:1}]})},'stop')
+    if(sys.includes('从给出的论文正文提取可直接对比的结论')) {
+      const dimensions=JSON.parse(sys.match(/^维度：(.+)$/m)[1])
+      const document=(body.messages||[]).find(message=>message.role==='user')?.content??''
+      const page=Number(document.match(/【PDF 页 (\d+)】/)?.[1])
+      const quote=document.split('\n').find(line=>!line.startsWith('【PDF 页')&&line.replace(/\s/g,'').length>=12)?.trim().slice(0,140)
+      chunk({content:JSON.stringify(Object.fromEntries(dimensions.map(({id,label})=>[id, quote
+        ? {status:'found',findings:[{text:`${label}可核实`,evidence:[{page,quote}]}]}
+        : {status:'not_mentioned',findings:[]}])) )},'stop')
     }
     else {
     const userText=(body.messages||[]).filter(m=>m.role==='user').map(m=>m.content).join('\n')
@@ -129,6 +135,12 @@ const server=http.createServer((req,res)=>{
     }
     if(sys.includes('科研任务规划器')&&userText.includes('生成综述')) {
       chunk({content:JSON.stringify({steps:[{id:'retry-synthesis',tool:'synthesis.create',args:{paperIds:[firstId]},purpose:'重试仍然不足的综述',risk:'reversible_write'}]})},'stop')
+      res.end();return
+    }
+    const comparisonUpdate=userText.match(/COMPARE-UPDATE (\d+) (\[[\d,]+\])/)
+    if(sys.includes('科研任务规划器')&&comparisonUpdate) {
+      chunk({content:JSON.stringify({steps:[{id:'update-comparison',tool:'comparison.update',args:{comparisonId:Number(comparisonUpdate[1]),
+        paperIds:JSON.parse(comparisonUpdate[2]),dimensions:['研究方法','数据与实验','核心结论','对照条件']},purpose:'更新同一张对比表',risk:'reversible_write'}]})},'stop')
       res.end();return
     }
     if(sys.includes('科研任务规划器')&&userText.includes('最终验收三篇文献')) {
@@ -177,11 +189,20 @@ async function seedData(name) {
 
 
 const data=await seedData('interactive')
-const appArguments=[...(appExecutable===electron?['.']:[]),`--remote-debugging-port=${debugPort}`]
-let proc=spawn(appExecutable,appArguments,{cwd:ROOT,env:{...process.env,CSPAPER_DATA_DIR:data},stdio:'ignore',windowsHide:true})
+const appArguments=[...(appExecutable===electron?[process.env.CSPAPER_TEST_APP_ROOT||'.']:[]),`--remote-debugging-port=${debugPort}`]
+let proc=spawn(appExecutable,appArguments,{cwd:ROOT,env:{...process.env,CSPAPER_DATA_DIR:data,CSPAPER_E2E_BACKGROUND:'1'},stdio:'ignore',windowsHide:true})
 let browser,page,passed=0
 const errors=[]
 const check=(name,value)=>{assert.ok(value,name);passed++;console.log('PASS '+name)}
+const screenshot=async(target,name)=>{
+  let timer
+  try {
+    const image=await Promise.race([target.evaluate(()=>window.cspaperTest.captureWindow()),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(new Error('后台截图超时：'+name)),12000)
+    })])
+    fs.writeFileSync(path.join(OUT,name+'.png'),Buffer.from(image,'base64'))
+  } finally { clearTimeout(timer) }
+}
 const getTurn=async needle=>page.evaluate(async needle=>{
   const conversations=await window.api.chat.listConversations({limit:100})
   for(const conversation of conversations.items){
@@ -211,15 +232,19 @@ try{
   for(let i=0;i<80&&!page;i++){page=browser.contexts()[0]?.pages().find(p=>p.url().includes('index.html'));if(!page)await wait(250)}
   if(!page)throw new Error('No application page')
   page.on('pageerror',error=>{errors.push(String(error));console.log('PAGEERROR '+String(error.stack||error))})
-  await page.setViewportSize({width:1500,height:940})
+  const setWindowSize=async ({width,height})=>{
+    await page.evaluate(([w,h])=>window.cspaperTest.setContentSize(w,h),[width,height])
+    await page.waitForFunction(([w,h])=>Math.abs(window.innerWidth-w)<=2&&Math.abs(window.innerHeight-h)<=2,[width,height],{timeout:5000})
+  }
+  await setWindowSize({width:1500,height:940})
   await page.waitForSelector('.workspace-nav',{timeout:30000})
   // v0.22 研究台：默认首页、无假数据、不显示文献侧栏（每一步都等界面状态，避免慢机器上的竞态）
   await page.waitForSelector('.research-hub .rh-hero h1',{timeout:10000})
   await page.waitForFunction(()=>!document.querySelector('.rh-loading'),null,{timeout:15000})
-  check('research hub is the default paper home',(await page.locator('.research-hub').isVisible())&&(await page.locator('.rh-hero h1').innerText()).includes('今天推进哪项研究'))
-  check('research hub hides the library sidebar and keeps four metrics',await page.locator('.library').count()===0&&await page.locator('.rh-metrics > div').count()===4)
+  check('research hub is the default paper home',(await page.locator('.research-hub').isVisible())&&(await page.locator('.rh-hero h1').innerText()).includes('文献研究台'))
+  check('research hub prioritizes the reading queue and saved collections',await page.locator('.library').count()===0&&await page.locator('.rh-card[aria-label="继续阅读"]').isVisible()&&await page.locator('.rh-card[aria-label="集合与对比表"]').isVisible())
   check('research hub shows honest empty states before any reading',await page.locator('.rh-empty').count()>=2&&await page.locator('.rh-error').count()===0)
-  await page.screenshot({path:path.join(OUT,'00-research-hub.png')});console.log('CAPTURE=00-research-hub')
+  await screenshot(page,'00-research-hub');console.log('CAPTURE=00-research-hub')
   await page.keyboard.press('Control+Shift+N')
   await page.waitForSelector('.quick-capture')
   await page.waitForFunction(()=>document.activeElement?.classList.contains('quick-capture-text'),null,{timeout:5000})
@@ -249,7 +274,7 @@ try{
   await page.locator('.top-switch button').filter({hasText:'Paper'}).click()
   await page.locator('.workspace-nav .tb-q[title="文献库"]').click()
   await page.waitForSelector('.pcard',{timeout:30000})
-  const shot=async name=>{await page.screenshot({path:path.join(OUT,name+'.png')});console.log('CAPTURE='+name)}
+  const shot=async name=>{await screenshot(page,name);console.log('CAPTURE='+name)}
   const navigate=async title=>{await page.locator(`.workspace-nav .tb-q[title="${title}"]`).click();await wait(300)}
   await wait(800)
   check('workspace has readable navigation',(await page.locator('.workspace-nav button').count())>=6)
@@ -266,7 +291,9 @@ try{
   await page.locator('.library-pop-mask').click({position:{x:4,y:4}});await wait(100)
   await page.getByRole('button',{name:/^筛选/}).click();await wait(100)
   await page.getByRole('button',{name:/全部来源/}).click();await wait(100)
-  const libraryBefore=await page.locator('.library').first().evaluate(el=>el.getBoundingClientRect().width)  await page.getByRole('button',{name:/^筛选/}).click();await wait(100)  const libraryHandle=page.locator('[data-resizer="library"]')
+  const libraryBefore=await page.locator('.library').first().evaluate(el=>el.getBoundingClientRect().width)
+  await page.getByRole('button',{name:/^筛选/}).click();await wait(100)
+  const libraryHandle=page.locator('[data-resizer="library"]')
   await libraryHandle.focus();await page.keyboard.press('ArrowRight');await wait(100)
   const libraryAfter=await page.locator('.library').first().evaluate(el=>el.getBoundingClientRect().width)
   check('library pane resize handle is keyboard adjustable',libraryAfter>libraryBefore)
@@ -504,15 +531,22 @@ try{
   check('ask mode runs read-only tools before answering',askTimeline.includes('工具调用 · 1'))
   await page.locator('.side .chat-tools li button').first().click();await wait(100)
   check('tool rows expand to arguments and result',await page.locator('.side .chat-tool-detail').first().isVisible())
-  await page.setViewportSize({width:1100,height:760});await wait(300)
+  await setWindowSize({width:1100,height:760});await wait(300)
+  const narrowAssistant=page.locator('.titlebar .tb-toggle[title*="问答·翻译面板"]')
+  if((await narrowAssistant.getAttribute('title'))?.startsWith('隐藏'))await narrowAssistant.click()
   const width=await page.locator('.reader-surface').evaluate(el=>el.getBoundingClientRect().width)
   check('narrow reader keeps the document primary',width>650)
   await shot('12-reader-narrow')
-  await page.locator('.icon-btn[title*="显示 问答"]').click();await wait(100)
-  const overlay=await page.locator('.side-wrap').evaluate(el=>getComputedStyle(el).position)
-  check('narrow assistant opens as an overlay',overlay==='absolute')
-  await page.locator('.icon-btn[title*="隐藏 问答"]').click()
-  await page.setViewportSize({width:1500,height:940})
+  await narrowAssistant.click();await wait(100)
+  const narrowLayout=await page.evaluate(()=>{
+    const reader=document.querySelector('.reader-surface:not(.pane-hidden)').getBoundingClientRect()
+    const assistant=document.querySelector('.main-win:not(.pane-hidden) .side-wrap .side:not(.side-collapsed)').getBoundingClientRect()
+    return {readerWidth:reader.width,readerRight:reader.right,assistantLeft:assistant.left,assistantWidth:assistant.width}
+  })
+  check('narrow assistant keeps the PDF visible without covering it',narrowLayout.readerWidth>=460&&
+    narrowLayout.assistantWidth>0&&narrowLayout.assistantWidth<=354&&narrowLayout.assistantLeft>=narrowLayout.readerRight-2)
+  await narrowAssistant.click()
+  await setWindowSize({width:1500,height:940})
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('cspaper:translate-request',{detail:{text:'SLOW-TRANSLATION 统一运行时翻译取消验收',context:'translation page context'}})))
   await page.waitForSelector('text=停止',{timeout:10000})
   const translationTurn=await page.evaluate(async()=>{
@@ -545,11 +579,11 @@ try{
   })
   check('full-page translation is persisted as unified translation runs',!!fullPageTranslation&&fullPageTranslation.runs.length>1&&fullPageTranslation.runs.every(item=>item.context?.promptKind==='translation'&&item.run?.status==='completed'))
   await navigate('与文献库对话');await wait(300)
-  await page.locator('.chat-context-picker>.wb-pill').click();await wait(100)
-  await page.locator('.chat-context-pop footer button').first().click();await wait(100)
-  for(let i=0;i<3;i++)await page.locator('.chat-context-list button').nth(i).click()
-  await page.locator('.chat-context-pop footer button.primary').click();await wait(100)
-  check('context picker selects exact platform papers',(await page.locator('.chat-context-chip').count())===3)
+  await page.locator('.chat-wrap .chat-context-picker>.wb-pill').click();await wait(100)
+  await page.locator('.chat-wrap .chat-context-pop footer button').first().click();await wait(100)
+  for(let i=0;i<3;i++)await page.locator('.chat-wrap .chat-context-list button').nth(i).click()
+  await page.locator('.chat-wrap .chat-context-pop footer button.primary').click();await wait(100)
+  check('context picker selects exact platform papers',(await page.locator('.chat-wrap .chat-context-chip').count())===3)
   await page.locator('.chat-wrap .hero-textarea').fill('请比较三篇文献第3页的 reproducibility limitation and uncertainty analysis')
   await page.locator('.chat-wrap .send-btn').click()
   await page.waitForSelector('.chat-wrap .msg.assistant .bubble',{timeout:30000})
@@ -616,7 +650,7 @@ try{
   await page.locator('.top-switch button').filter({hasText:'Work'}).click();await wait(300)
   const workBrand=await page.locator('.wb-brand .brand-icon').evaluate(img=>({complete:img.complete,naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,src:img.currentSrc||img.src}))
   check('Work reuses the same canonical brand asset',workBrand.complete&&workBrand.naturalWidth===902&&workBrand.src===titleBrand.src)
-  check('Work opens with a real today dashboard',await page.locator('.wb-today').isVisible()&&await page.locator('.wb-today-metrics').isVisible())
+  check('Work opens with a real today dashboard',await page.locator('.wb-today').isVisible()&&await page.getByRole('heading',{name:'待我处理'}).isVisible()&&await page.getByRole('heading',{name:'正在运行',exact:true}).isVisible())
   await shot('13-work')
   await page.locator('.wb-nav-item').filter({hasText:'科研日历'}).click()
   // 汇总区块先以 0 渲染，专注数据异步到达：等真实数值出现再断言
@@ -747,32 +781,89 @@ try{
   check('unified runtime enforces per-tool approval',approvedTurn.run.run.status==='completed'&&approvedTurn.run.events.filter(event=>event.type==='tool.completed'&&event.payload.tool==='note.save').length===1)
   await page.locator('.wb-pill[title^="执行权限"]').click();await wait(100)
   await page.locator('.wb-pop button').filter({hasText:'自动执行安全操作'}).click();await wait(100)
-  await page.locator('.wb-composer .chat-context-picker>.wb-pill').click();await wait(100)
-  for(let i=0;i<3;i++)await page.locator('.wb-composer .chat-context-list button').nth(i).click()
-  await page.locator('.wb-composer .chat-context-pop footer button.primary').click();await wait(100)
+  await page.locator('.top-switch button').filter({hasText:'Paper'}).click()
+  await navigate('文献库')
+  if(!(await page.locator('.library-list').isVisible()))await page.getByRole('button',{name:'紧凑视图',exact:true}).click()
+  const chosen=page.locator('.library-list .pcard').filter({has:page.getByRole('button',{name:'PDF',exact:true})})
+  for(let i=0;i<3;i++)await chosen.nth(i).getByRole('checkbox').check()
+  await page.locator('.library-selection').getByRole('button',{name:'交给 Work'}).click()
+  await page.waitForSelector('.wb-composer .chat-context-picker .chat-context-chip',{timeout:10000})
+  check('compact library sends exactly three selected papers to the Work draft',await page.locator('.wb-composer .chat-context-picker .chat-context-chip').count()===3)
+  await page.locator('.top-switch button').filter({hasText:'Paper'}).click()
+  await chosen.first().getByRole('button',{name:'PDF',exact:true}).click()
+  const readerPage=page.locator('.reader-surface:not(.pane-hidden) .page-ind')
+  await readerPage.waitFor({timeout:10000})
+  if(!(await readerPage.innerText()).includes('3 / 3'))await page.locator('.reader-surface button[title="末页"]').click()
+  await page.waitForFunction(()=>[...document.querySelectorAll('.reader-surface .textLayer')].some(el=>el.textContent.includes('Page three reproducibility limitation and uncertainty analysis conclusion.')),null,{timeout:10000})
+  await page.evaluate(()=>{
+    const walker=document.createTreeWalker(document.querySelector('.reader-surface'),NodeFilter.SHOW_TEXT)
+    let node=walker.nextNode()
+    while(node&&!(node.nodeValue??'').includes('Page three reproducibility limitation and uncertainty analysis conclusion.'))node=walker.nextNode()
+    if(!node?.parentElement)throw new Error('page-three text node missing from work handoff fixture')
+    const range=document.createRange();range.selectNodeContents(node.parentElement)
+    const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range)
+    document.querySelector('.viewer-scroll')?.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}))
+  })
+  await page.locator('.float-bar').getByRole('button',{name:'交给 Work'}).click()
   await page.locator('.wb-compose-input').fill('最终验收三篇文献：生成对比表并保存笔记')
   await page.locator('.wb-send:not(.stop)').click()
   const acceptance=await waitForTurn('最终验收三篇文献：生成对比表并保存笔记')
   const selectedIds=acceptance.run.context.refs.filter(ref=>ref.kind==='paper').map(ref=>ref.paperId)
-  check('final research flow binds three selected papers',acceptance.run.run.status==='completed'&&selectedIds.length===3)
+  check('final research flow binds three selected papers and the exact page-three selection',acceptance.run.run.status==='completed'&&selectedIds.length===3&&
+    acceptance.run.context.refs.some(ref=>ref.kind==='selection'&&ref.page===3&&selectedIds.includes(ref.paperId)&&ref.text.includes('reproducibility limitation')))
   const artifact=acceptance.run.artifacts.find(item=>item.kind==='comparison')
   const comparisons=await page.evaluate(()=>window.api.compareList())
   const comparison=comparisons.find(table=>String(table.id)===artifact?.entityId)
   check('final research flow creates a comparison for exactly the selected papers',comparison&&JSON.stringify([...comparison.data.paperIds].sort())===JSON.stringify([...selectedIds].sort())&&selectedIds.every(id=>Object.keys(comparison.data.cells[String(id)]??{}).length===3))
-  await page.evaluate(id=>{window.dispatchEvent(new CustomEvent('cspaper:workspace-action',{detail:{kind:'artifact',artifact:{kind:'comparison',entityId:String(id),title:'对比表',slug:'comparison',tableId:Number(id)}}}))},Number(artifact?.entityId))
+  check('comparison cells store verified PDF excerpts with versions',selectedIds.every(id=>Object.values(comparison.data.results[id]??{}).length===3&&
+    Object.values(comparison.data.results[id]).every(cell=>cell.status==='ready'&&cell.findings[0]?.evidence[0]?.quote&&cell.findings[0].evidence[0].documentVersion)))
+  const workComparison=page.locator('.chat-workspace-task .chat-result-card').filter({has:page.locator('.chat-result-open', {hasText:comparison.title})})
+  const originalConclusion=await page.locator('.chat-workspace-task .msg.assistant .bubble').last().innerText()
+  await workComparison.getByRole('button',{name:'预览',exact:true}).click()
+  await workComparison.locator('.cite-chip').first().click()
+  await page.waitForSelector('.chat-wrap .ref-viewer .jump-hit',{timeout:10000})
+  await page.locator('.top-switch button').filter({hasText:'Work'}).click()
+  check('opening Work evidence in Paper returns to the original Work conclusion',await page.locator('.chat-workspace-task .msg.assistant .bubble').last().innerText()===originalConclusion)
+  await workComparison.locator('.chat-result-open').click()
   await page.waitForSelector('.cmp-scroll .cmp-table tbody tr',{timeout:10000});await wait(300)
-  await page.setViewportSize({width:1500,height:350});await wait(200)
+  await page.locator('.cmp-cell .cite-chip').first().click()
+  await page.waitForSelector('.cmp-reference .ref-viewer .jump-hit',{timeout:10000})
+  check('comparison opens the exact excerpt without leaving its matrix',await page.locator('.cmp-table').isVisible())
+  check('unchanged PDF does not show a source version warning',await page.locator('.cmp-reference .ref-head .source-badge.record').count()===0)
+  await shot('18-comparison-evidence')
+  await page.locator('.cmp-reference button[title="关闭引用面板"]').click()
+  await page.locator('.cmp-cell-open').first().click()
+  await page.locator('.cmp-manual textarea').fill('PAPER-LOCKED-EDIT-SYNC')
+  await page.getByRole('button',{name:'保存手工结果'}).click()
+  await page.locator('.cmp-findings').getByText('PAPER-LOCKED-EDIT-SYNC').waitFor({timeout:5000})
+  await page.getByRole('button',{name:'关闭单元格核验区'}).click()
+  await setWindowSize({width:1080,height:640});await wait(200)
   const panBox=await page.locator('.cmp-table td.cmp-meta').first().boundingBox()
   const scrollBefore=await page.locator('.cmp-scroll').evaluate(el=>({left:el.scrollLeft,top:el.scrollTop,width:el.clientWidth,scrollWidth:el.scrollWidth,height:el.clientHeight,scrollHeight:el.scrollHeight}))
   await page.mouse.move(panBox.x+panBox.width/2,panBox.y+panBox.height/2)
   await page.mouse.down();await page.mouse.move(panBox.x+panBox.width/2-220,panBox.y+panBox.height/2-160,{steps:12});await page.mouse.up();await wait(200)
   const scrollAfter=await page.locator('.cmp-scroll').evaluate(el=>({left:el.scrollLeft,top:el.scrollTop}))
-  await page.setViewportSize({width:1500,height:940});await wait(200)
+  await setWindowSize({width:1500,height:940});await wait(200)
   if(!(scrollAfter.left>scrollBefore.left&&scrollAfter.top>scrollBefore.top))throw new Error('comparison drag scroll failed: '+JSON.stringify({scrollBefore,scrollAfter,panBox}))
   check('comparison table supports drag scrolling right and down',true)
   await page.locator('.top-switch button').filter({hasText:'Work'}).click();await wait(300)
+  check('Paper edits update the original comparison in the Work preview',await workComparison.locator('.chat-result-preview').getByText('PAPER-LOCKED-EDIT-SYNC').isVisible())
   const noteTexts=await page.evaluate(ids=>Promise.all(ids.map(id=>window.api.myNotesGet(id))),selectedIds)
   check('final research flow appends limitations to all corresponding notes',noteTexts.every(text=>text.includes('FINAL-ACCEPTANCE-NOTE'))&&noteTexts.some(text=>text.includes('UNIFIED-ACT-VERIFIED')))
+  const updatePrompt=`COMPARE-UPDATE ${comparison.id} ${JSON.stringify(selectedIds)}`
+  await page.getByRole('button',{name:'新建任务',exact:false}).first().click()
+  await page.locator('.wb-compose-input').fill(updatePrompt)
+  await page.locator('.wb-send:not(.stop)').click()
+  let updatedTurn=await waitForTurn(updatePrompt,['completed','partial','failed','awaiting_approval'])
+  if(updatedTurn.run.run.status==='awaiting_approval') {
+    await page.getByRole('button',{name:'批准一次',exact:true}).click()
+    updatedTurn=await waitForTurn(updatePrompt)
+  }
+  check('Work updates the same comparison entity after the Paper edit',updatedTurn.run.artifacts.some(item=>item.entityId===String(comparison.id)))
+  await page.locator('.chat-workspace-task .chat-result-open').filter({hasText:comparison.title}).last().click()
+  check('Paper sees the new Work dimension and retains the locked edit',await page.locator('.cmp-table').getByRole('columnheader',{name:'对照条件'}).isVisible()&&
+    await page.locator('.cmp-table').getByText('PAPER-LOCKED-EDIT-SYNC',{exact:true}).isVisible())
+  await page.locator('.top-switch button').filter({hasText:'Work'}).click()
   // 动态续步：计划执行后规划器根据结果追加一步（检索 → 再精读），且不重复已执行的步骤
   await page.getByRole('button',{name:'新建任务',exact:false}).first().click()
   await page.locator('.wb-compose-input').fill('CONTINUATION-CHECK：检索后精读')
@@ -785,7 +876,11 @@ try{
   check('work tool rows expose arguments and result',await page.locator('.chat-workspace-task .chat-tool-detail').last().isVisible()&&(await page.locator('.chat-workspace-task .chat-tool-detail pre').last().textContent())?.includes('paperId'))
   await shot('17-task-chat');await wait(250)
   check('task composer reserves space below the conversation',await page.evaluate(()=>document.querySelector('.chat-workspace-task').getBoundingClientRect().bottom<=document.querySelector('.wb-composer').getBoundingClientRect().top+1))
-  check('work header uses one primary action plus a more menu',await page.getByRole('button',{name:'继续任务'}).count()===1&&await page.getByRole('button',{name:'宽屏阅读'}).count()===1&&await page.getByRole('button',{name:/更多/}).count()>=1&&await page.getByRole('button',{name:'复制结果'}).count()===0&&await page.locator('.wb-run-elapsed').count()===1)  await page.getByRole('button',{name:/更多/}).first().click();await wait(100)  check('more menu exposes copy, export and delete',await page.getByRole('menuitem',{name:/复制结果/}).count()===1&&await page.getByRole('menuitem',{name:/导出 Markdown/}).count()===1)  await page.getByRole('menuitem',{name:/复制结果/}).click();await wait(100)  check('task title is summarised from the goal',(await page.locator('.wb-run-goal').first().textContent())?.length<=33)
+  check('work header uses one primary action plus a more menu',await page.getByRole('button',{name:'继续任务'}).count()===1&&await page.getByRole('button',{name:'宽屏阅读'}).count()===1&&await page.getByRole('button',{name:/更多/}).count()>=1&&await page.getByRole('button',{name:'复制结果'}).count()===0&&await page.locator('.wb-run-elapsed').count()===1)
+  await page.getByRole('button',{name:/更多/}).first().click();await wait(100)
+  check('more menu exposes copy, export and delete',await page.getByRole('menuitem',{name:/复制结果/}).count()===1&&await page.getByRole('menuitem',{name:/导出 Markdown/}).count()===1)
+  await page.getByRole('menuitem',{name:/复制结果/}).click();await wait(100)
+  check('task title is summarised from the goal',(await page.locator('.wb-run-goal').first().textContent())?.length<=33)
   const flatBubble=await page.locator('.chat-workspace-task .msg.user .bubble').first().evaluate(el=>({borderLeftWidth:getComputedStyle(el).borderLeftWidth,background:getComputedStyle(el).backgroundColor}))
   check('task user prompt removes the nested card',flatBubble.borderLeftWidth==='2px'&&flatBubble.background==='rgba(0, 0, 0, 0)')
   const beforeWide=await page.locator('.chat-workspace-task .chat-message-items').evaluate(el=>el.getBoundingClientRect().width)
@@ -892,23 +987,31 @@ try{
   await page.waitForFunction(title=>document.querySelector('.chat-conversations button[aria-current="page"]')?.textContent.includes(title),latestConversation.title.slice(0,12),{timeout:10000})
   await page.locator('.chat-wrap .msg').first().waitFor({timeout:10000})
   check('palette conversation result opens the saved conversation',true)
+  const firstProcess=proc
+  const exited=firstProcess.exitCode!==null?Promise.resolve():new Promise(resolve=>firstProcess.once('exit',resolve))
+  await page.evaluate(()=>window.cspaperTest.closeWindow()).catch(()=>{})
+  await Promise.race([exited,wait(8000)])
+  if(firstProcess.exitCode===null){await run('taskkill',['/F','/PID',String(firstProcess.pid),'/T']);await exited}
   await browser.close().catch(()=>{})
-  await run('taskkill',['/F','/PID',String(proc.pid),'/T'])
-  await wait(1200)
   const seededHistory=await run(electron,[path.join(ROOT,'tests/fixtures/long-conversation.cjs'),data])
   assert.equal(seededHistory.code,0)
-  proc=spawn(appExecutable,appArguments,{cwd:ROOT,env:{...process.env,CSPAPER_DATA_DIR:data},stdio:'ignore',windowsHide:true})
-  for(let i=0;i<80;i++){try{const r=await fetch(debugUrl+'/json/version');if(r.ok)break}catch{}await wait(250)}
+  const restartLog=fs.openSync(path.join(OUT,'restart.log'),'w')
+  proc=spawn(appExecutable,appArguments,{cwd:ROOT,env:{...process.env,CSPAPER_DATA_DIR:data,CSPAPER_E2E_BACKGROUND:'1'},stdio:['ignore',restartLog,restartLog],windowsHide:true})
+  fs.closeSync(restartLog)
+  let restarted=false
+  for(let i=0;i<160;i++){if(proc.exitCode!==null)throw new Error('Electron 重启退出：'+proc.exitCode+'。见 '+path.join(OUT,'restart.log'));try{const r=await fetch(debugUrl+'/json/version');if(r.ok){restarted=true;break}}catch{}await wait(250)}
+  if(!restarted)throw new Error('Electron 重启超时。见 '+path.join(OUT,'restart.log'))
   browser=await chromium.connectOverCDP(debugUrl)
   page=null
   for(let i=0;i<80&&!page;i++){page=browser.contexts()[0]?.pages().find(p=>p.url().includes('index.html'));if(!page)await wait(250)}
   if(!page)throw new Error('Application did not restart')
   page.on('pageerror',error=>{errors.push(String(error));console.log('PAGEERROR '+String(error.stack||error))})
-  await page.waitForSelector('.workspace-nav',{timeout:30000})
+  await page.waitForSelector('.top-switch',{timeout:30000})
   const restored=await getTurn('最终验收三篇文献：生成对比表并保存笔记')
   const restoredComparisons=await page.evaluate(()=>window.api.compareList())
   const restoredNotes=await page.evaluate(ids=>Promise.all(ids.map(id=>window.api.myNotesGet(id))),selectedIds)
   check('research state survives an application restart',restored?.run.run.status==='completed'&&restored.run.sources.length>0&&restored.run.artifacts.some(item=>item.id===artifact.id)&&restoredComparisons.some(table=>String(table.id)===artifact.entityId)&&restoredNotes.every(text=>text.includes('FINAL-ACCEPTANCE-NOTE')))
+  if(!(await page.locator('.workspace-nav .tb-q[title="与文献库对话"]').isVisible()))await page.locator('.top-switch button').filter({hasText:'Paper'}).click()
   await navigate('与文献库对话')
   await page.locator('.chat-conversations').getByTitle(restored.conversation.title,{exact:true}).click()
   await page.locator('.chat-wrap .hero-textarea').fill('重启后继续追问：请依据前面的比较说明局限')
@@ -936,5 +1039,5 @@ try{
   check('no renderer exceptions'+(errors.length?' ['+errors.join(' ||')+']':''),errors.length===0)
   fs.writeFileSync(path.join(TMP,'results.json'),JSON.stringify({passed,errors,captures:OUT},null,2))
   console.log(JSON.stringify({passed,errors,captures:OUT}))
-}catch(error){console.error('UI_TEST_FAILED '+String(error.stack||error));if(page)await page.screenshot({path:path.join(OUT,'failure.png')}).catch(()=>{});process.exitCode=1}
+}catch(error){console.error('UI_TEST_FAILED '+String(error.stack||error));if(page)await screenshot(page,'failure').catch(()=>{});process.exitCode=1}
 finally{if(browser)await browser.close().catch(()=>{});await run('taskkill',['/F','/PID',String(proc.pid),'/T']);server.closeAllConnections();await new Promise(resolve=>server.close(resolve))}

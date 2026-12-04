@@ -1,5 +1,6 @@
+import { DockProvider,DockLayout,LayoutToolbar,useDockController } from './DockLayout'
 import WorkspaceNavigation from './WorkspaceNavigation'
-import { WORKSPACE_ACTION, OPEN_NOTE_EVENT, OPEN_CONVERSATION_EVENT, OPEN_WORK_CONVERSATION_EVENT, type WorkspaceAction } from './workspace-actions'
+import { rememberItem, dispatchWorkspaceAction, WORKSPACE_ACTION, OPEN_NOTE_EVENT, OPEN_CONVERSATION_EVENT, OPEN_WORK_CONVERSATION_EVENT, type WorkspaceAction } from './workspace-actions'
 import ResearchHub from './ResearchHub'
 import QuickCaptureDialog from './QuickCaptureDialog'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -7,7 +8,6 @@ import LibraryPane from './LibraryPane'
 import PdfViewer, { type ViewerHandle } from './PdfViewer'
 import SidePanel, { type SideControl } from './SidePanel'
 import SettingsDialog from './SettingsDialog'
-import SetupWizard from './SetupWizard'
 import CommandPalette from './CommandPalette'
 import ResizeHandle from './ResizeHandle'
 import BrandIcon from './BrandIcon'
@@ -50,6 +50,16 @@ const PROVIDER_LABEL: Record<string, string> = {
 }
 
 export default function App(): JSX.Element {
+  const [generation,setGeneration]=useState(0)
+  useEffect(()=>{
+    const changed=()=>setGeneration(value=>value+1)
+    window.addEventListener('cspaper:library-switched',changed)
+    return ()=>window.removeEventListener('cspaper:library-switched',changed)
+  },[])
+  return <WorkspaceShell key={generation}/>
+}
+
+function WorkspaceShell(): JSX.Element {
   const dlg = useDialog()
   const [papers, setPapers] = useState<Paper[]>([])
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -63,12 +73,12 @@ export default function App(): JSX.Element {
   const [showLibraryHome,setShowLibraryHome]=useState(true)
   // 专注模式：收起文献栏与助手栏、隐藏导航，只留 PDF（Esc 退出）
   const [focusMode,setFocusMode]=useState(false)
-  useEffect(()=>{if(focusMode){setShowLib(false);setShowSide(false)}},[focusMode])
   const [indexInfo, setIndexInfo] = useState<{ done: number; total: number; phase: string } | null>(null)
   const [importInfo, setImportInfo] = useState('')
   const [cats, setCats] = useState<string[]>([])
   const [importFiles, setImportFiles] = useState<string[] | null>(null)
   const [zoteroOpen, setZoteroOpen] = useState(false)
+  const [zoteroSettingsOpen, setZoteroSettingsOpen] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(false)
   const [importSeq, setImportSeq] = useState(0)
   const [importBusy, setImportBusy] = useState(false)
@@ -77,7 +87,7 @@ export default function App(): JSX.Element {
   const [indexedCount, setIndexedCount] = useState({ papers: 0, indexed: 0, chunks: 0, recordOnly: 0, fulltext: 0 })
   const [pendingJump, setPendingJump] = useState<{ slug: string; page: number; snippet?: string; probe?: string } | null>(null)
   const [pageCtx, setPageCtx] = useState('')
-  const [floatBar, setFloatBar] = useState<{ x: number; y: number; text: string } | null>(null)
+  const [floatBar, setFloatBar] = useState<{ x: number; y: number; text: string; page:number; paper:Paper } | null>(null)
   const [q, setQ] = useState('')
   const [llmChip, setLlmChip] = useState('')
   const [openMenu, setOpenMenu] = useState<string | null>(null)
@@ -95,6 +105,16 @@ export default function App(): JSX.Element {
   const [pageNo, setPageNo] = useState(1)
   const [appStatus, setAppStatus] = useState<Awaited<ReturnType<typeof window.api.appStatus>> | null>(null)
   const isMac = /Mac/.test(navigator.platform)
+
+  const [sessionKey, setSessionKey] = useState('')
+  useEffect(()=>{
+    if(mode==='read'&&showLibraryHome&&libraryScope.collectionId)rememberItem(settings?.libraryPath,'collection',libraryScope.collectionId)
+  },[settings?.libraryPath,mode,showLibraryHome,libraryScope.collectionId])
+
+  useEffect(() => {
+    if (!sessionKey) return
+    localStorage.setItem(sessionKey, JSON.stringify({ topMode, mode, overviewTab, libraryScope, q, showSide, showLib, showLibraryHome, activeId, tabIds: tabs.map(t => t.paper.id) }))
+  }, [sessionKey, topMode, mode, overviewTab, libraryScope, q, showSide, showLib, showLibraryHome, activeId, tabs])
 
   // 命令面板：Ctrl/Cmd + K 全局唤起；Ctrl+F 分流——阅读模式进 PDF 内查找，其他模式聚焦侧栏搜索
   useEffect(() => {
@@ -123,16 +143,17 @@ export default function App(): JSX.Element {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault()
-        if (mode === 'read' && activeId !== null) {
+        if (topMode === 'paper' && mode === 'read' && !showLibraryHome && activeId !== null) {
           setFindSignal((n) => n + 1)
         } else {
-          setShowLib(true)
-          setTimeout(() => (document.querySelector('.searchbox') as HTMLInputElement | null)?.focus(), 60)
+          const surface = topMode === 'work' ? '.wb-host' : '.paper-workspace'
+          const field = [...document.querySelectorAll<HTMLInputElement>(surface + ' input')].find(el => el.offsetWidth && /搜|筛选|查找/.test(el.placeholder + el.ariaLabel))
+          field?.focus()
         }
         return
       }
       // Alt+1~5 快捷改当前论文阅读状态（W2，对标 Reading List 插件）
-      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-5]$/.test(e.key)) {
+      if (topMode==='paper' && mode==='read' && !showLibraryHome && e.altKey && !e.ctrlKey && !e.metaKey && /^[1-5]$/.test(e.key)) {
         const p = tabs.find((t) => t.paper.id === activeId)?.paper
         if (!p) return
         e.preventDefault()
@@ -144,7 +165,7 @@ export default function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mode, activeId, tabs])
+  }, [topMode, mode, showLibraryHome, activeId, tabs])
 
   const viewerRef = useRef<ViewerHandle>(null)
   const sideControl = useRef<SideControl>(null)
@@ -227,8 +248,32 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     void (async () => {
-      setSettings(await window.api.getSettings())
-      await refreshPapers()
+      const prefs = await window.api.getSettings()
+      const loaded = await refreshPapers()
+      const key = 'cspaper:paper-session:' + (await window.api.chat.workspace()).workspaceId
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || 'null')
+        if (saved) {
+          const byId = new Map(loaded.map(p => [p.id, p]))
+          const reopened: Tab[] = []
+          for (const id of Array.isArray(saved.tabIds) ? saved.tabIds : []) {
+            const paper = byId.get(id)
+            if (paper) reopened.push({paper})
+          }
+          setTabs(reopened)
+          setActiveId(reopened.find(t => t.paper.id === saved.activeId)?.paper.id ?? reopened.at(-1)?.paper.id ?? null)
+          if (saved.topMode === 'work') setTopMode('work')
+          if (['home','read','chat','compare','overview','notes','web'].includes(saved.mode)) setMode(saved.mode)
+          if (['table','graph','stats'].includes(saved.overviewTab)) setOverviewTab(saved.overviewTab)
+          if (saved.libraryScope && ['all','recent'].includes(saved.libraryScope.view)) setLibraryScope(saved.libraryScope)
+          setQ(typeof saved.q === 'string' ? saved.q : '')
+          setShowLib(saved.showLib !== false)
+          setShowSide(saved.showSide === true)
+          setShowLibraryHome(!reopened.length || saved.showLibraryHome !== false)
+        }
+      } catch { /* A damaged view preference falls back to the research hub. */ }
+      setSettings(prefs)
+      setSessionKey(key)
       setIndexedCount(await window.api.indexStatus())
     })().catch(error=>dlg.toast('加载文献库失败：'+String(error),'error'))
     const off = window.api.onIndexProgress((p) => {
@@ -327,8 +372,9 @@ export default function App(): JSX.Element {
 
   const activePaperRef = useRef<Paper | null>(null)
   activePaperRef.current = papers.find((item) => item.id === activeId) ?? null
-  const onSelect = useCallback((text: string, x: number, y: number) => {
-    setFloatBar({ x, y, text })
+  const onSelect = useCallback((text: string, x: number, y: number,page:number) => {
+    const paper=activePaperRef.current
+    if(paper)setFloatBar({ x, y, text,page,paper })
   }, [])
   const doHighlight = useCallback((color?: string) => {
     setFloatBar(null)
@@ -354,20 +400,15 @@ export default function App(): JSX.Element {
     setShowSide(true)
     sideControl.current?.explain(text, pageCtxRef.current)
   }, [])
-  // 划词直接“加入任务”：落到默认（或第一个进行中的）项目，备注带文献与页码
-  const addSelectionToTask = useCallback(async (text: string) => {
+  const sendSelectionToWork = (): void => {
+    if (!floatBar) return
+    const {paper,page,text}=floatBar
+    dispatchWorkspaceAction({kind:'work-draft',paperIds:[paper.id],selections:[{
+      paperId:paper.id, page, text:text.slice(0,4000), origin:'pdf',
+      documentVersion:String(Math.round(paper.file_mtime??0))+':'+(paper.file_size??0)
+    }]})
     setFloatBar(null)
-    try {
-      const projects = await window.api.projectsList()
-      const project = projects.find((item) => item.status === 'active') ?? projects[0] ?? await window.api.projectsSave({ name: '研究任务', description: '阅读时划词加入的待办', color: '#9e3b2f', status: 'active', dueDate: null })
-      const paper = activePaperRef.current
-      const page = pageNo
-      const title = `跟进：${text.replace(/\s+/g, ' ').slice(0, 60)}${text.length > 60 ? '…' : ''}`
-      await window.api.tasksSave({ projectId: project.id, title, notes: `${paper ? `来自《${paper.title}》${page ? `第 ${page} 页` : ''}：\n` : ''}${text.slice(0, 2000)}`, status: 'todo', priority: 'medium', dueDate: null, paperId: paper?.id ?? null, conversationId: null })
-      window.dispatchEvent(new Event('cspaper:tasks-changed'))
-      dlg.toast(`已加入项目「${project.name}」：${title}`)
-    } catch (error) { dlg.toast('加入任务失败：' + String(error).replace(/^Error: /, '').slice(0, 140), 'error') }
-  }, [dlg, pageNo])
+  }
   const onEditHighlight = useCallback((hid: number, patch: { color?: string; comment?: string }) => {
     viewerRef.current?.patchHighlightLocal(hid, patch) // 正文划线即时变色
     void window.api.updateHighlight(hid, patch)
@@ -468,13 +509,15 @@ export default function App(): JSX.Element {
   const saveSettings = useCallback(async (patch: Partial<Settings>) => {
     try {
       const s = await window.api.saveSettings(patch)
-      setSettings(s)
+      if (patch.libraryPath && settings?.libraryPath !== s.libraryPath) {
+        window.dispatchEvent(new Event('cspaper:library-switched'))
+      } else setSettings(s)
       return s
     } catch (error) {
       dlg.toast(`设置保存失败：${String(error).replace(/^Error: /, '').slice(0, 120)}`, 'error')
       throw error
     }
-  }, [dlg])
+  }, [dlg,settings?.libraryPath])
 
   const profiles = settings?.profiles ?? []
   const models = profiles.length ? profiles.flatMap((p) => p.models) : settings?.models?.length ? settings.models : settings?.model ? [settings.model] : []
@@ -511,7 +554,7 @@ export default function App(): JSX.Element {
   // Chat 模式点引用：在右侧引用面板打开，不离开对话
   const openCite = useCallback(
     (slug: string, page: number, snippet?: string, probe?: string, source?: SourceRef) => {
-      const p = papers.find((x) => x.slug === slug)
+      const p = source?.paperId ? papers.find(x=>x.id===source.paperId) : papers.find((x) => x.slug === slug)
       if (p) {
         setTopMode('paper')
         // RefViewer 挂在对话容器内：不在 chat 模式时先切过去，否则跳转不可见
@@ -527,10 +570,28 @@ export default function App(): JSX.Element {
       if(action.kind==='artifact') {
         setTopMode('paper')
         if(action.artifact.kind==='comparison')setMode('compare')
-        else if(action.artifact.kind==='note'||action.artifact.kind==='synthesis')setMode('notes')
-      } else if(action.kind==='chat') { setTopMode('paper');setMode('chat');if(action.fresh)setRefView(null) }
+        else if(action.artifact.kind==='note'||action.artifact.kind==='synthesis') {
+          setMode('notes')
+          const entity=String(action.artifact.entityId??'')
+          const standalone=/^standalone-(\d+)$/.exec(entity)
+          if(standalone)window.dispatchEvent(new CustomEvent(OPEN_NOTE_EVENT,{detail:{noteId:Number(standalone[1])}}))
+          else void refreshPapers().then(rows=>{
+            const paper=rows.find(p=>action.artifact.kind==='synthesis'?p.slug===entity:p.id===Number(entity))
+            if(!paper)throw new Error('当前文库找不到这份产物')
+            window.dispatchEvent(new CustomEvent(OPEN_NOTE_EVENT,{detail:{paperId:paper.id}}))
+          }).catch(error=>dlg.toast(String(error),'error'))
+        } else if(action.artifact.kind==='paper') {
+          void refreshPapers().then(rows=>{
+            const paper=rows.find(p=>p.slug===action.artifact.entityId||p.id===Number(action.artifact.entityId))
+            if(paper){setMode('read');openPaper(paper)}
+            else dlg.toast('当前文库找不到这篇论文','error')
+          })
+        }
+      } else if(action.kind==='graph') { setTopMode('paper'); setMode('overview'); setOverviewTab('graph') }
+      else if(action.kind==='work-draft') { setTopMode('work'); setFocusMode(false) }
+      else if(action.kind==='chat') { setTopMode('paper');setMode('chat');if(action.fresh)setRefView(null) }
       else if(action.kind==='web') setWebReaderUrl(action.url)
-      else if(action.kind==='citation')openCite(action.slug,action.page,action.snippet,action.probe,{documentVersion:action.documentVersion} as SourceRef)
+      else if(action.kind==='citation')openCite(action.slug,action.page,action.snippet,action.probe,{documentVersion:action.documentVersion,paperId:action.paperId} as SourceRef)
       else if(action.kind==='paper') {
         const paper=papers.find(item=>item.id===action.paperId)
         if(paper){setTopMode('paper');setMode('read');openPaper(paper,action.page)}
@@ -538,17 +599,18 @@ export default function App(): JSX.Element {
     }
     window.addEventListener(WORKSPACE_ACTION,handle)
     return ()=>window.removeEventListener(WORKSPACE_ACTION,handle)
-  },[papers,openPaper,openCite])
-  const activeProfile = profiles.find((profile) => profile.models.includes(model))
+  },[papers,openPaper,openCite,refreshPapers,dlg])
+  const activeProfile = profiles.find(p=>p.id===settings?.modelBindingId?.split(':')[0]&&p.models.includes(model))??profiles.find(p=>p.models.includes(model))
   const thinkingLevels = activeProfile?.modelCaps?.[model]?.reasoningLevels ?? presetCaps(model)?.reasoningLevels ?? []
   const changeModel = useCallback(
     (m: string) => {
       // 跨供应商：该模型属于哪个配置，就同步切换到那个供应商
-      const pf = profiles.find((p) => p.models.includes(m))
+      const pf = activeProfile?.models.includes(m)?activeProfile:profiles.find(p=>p.models.includes(m))
       if (pf) {
         const levels=pf.modelCaps?.[m]?.reasoningLevels ?? presetCaps(m)?.reasoningLevels ?? []
         void saveSettings({
           model: m,
+          modelBindingId:pf.id+':'+m, apiFormat:pf.apiFormat,
           provider: pf.provider,
           apiBase: pf.apiBase,
           apiKey: pf.apiKey,
@@ -556,7 +618,7 @@ export default function App(): JSX.Element {
         })
       } else void saveSettings({ model: m })
     },
-    [profiles, saveSettings, thinking]
+    [activeProfile, profiles, saveSettings, thinking]
   )
   const addThinkingLevel = useCallback(
     async (level: string) => {
@@ -579,12 +641,11 @@ export default function App(): JSX.Element {
   // 侧栏无级拖宽（宽度记忆在 localStorage）
   const [libWidth, setLibWidth] = useState(() => Math.max(240, Math.min(560, Number(localStorage.getItem('pl.libW')) || 304)))
   const [sideWidth,setSideWidth]=useState(()=>Math.max(320,Math.min(440,Number(localStorage.getItem('pl.sideW'))||360)))
-  useEffect(()=>{
-    const query=window.matchMedia('(max-width: 1250px)')
-    const collapse=()=>{if(query.matches)setShowSide(false)}
-    collapse();query.addEventListener('change',collapse)
-    return ()=>query.removeEventListener('change',collapse)
-  },[])
+  const dock=useDockController(sessionKey,()=>{
+    for(const key of ['pl.libW','pl.sideW','pl.refW'])localStorage.removeItem(key)
+    setLibWidth(304);setSideWidth(360);setRefWidth(460)
+    window.dispatchEvent(new Event('cspaper:layout-reset'))
+  })
   // 文件菜单 / 空库引导：直接选库文件夹并扫描（与设置页同效）
   const pickLibraryNow = useCallback(async () => {
     const p = await window.api.pickLibrary()
@@ -599,23 +660,6 @@ export default function App(): JSX.Element {
   const canBack = curIdx > 0
   const canFwd = curIdx >= 0 && curIdx < papers.length - 1
 
-  // 首次启动：走完「文献库 → LLM → 嵌入」向导才进主界面（已有文献库的老用户自动跳过）
-  if (settings && !settings.setupDone && papers.length === 0) {
-    return (
-      <SetupWizard
-        initial={settings}
-        onDone={() => {
-          void (async () => {
-            setSettings(await window.api.getSettings())
-            await refreshPapers()
-            setIndexedCount(await window.api.indexStatus())
-          })()
-        }}
-        onZoteroImport={() => setZoteroOpen(true)}
-      />
-    )
-  }
-
   const menus = [
     {
       name: '文件',
@@ -624,8 +668,12 @@ export default function App(): JSX.Element {
         { label: '在线添加…', hint: 'DOI / arXiv / 链接 / 关键词', action: () => setOnlineOpen(true) },
         { label: '从 Zotero 导入…', hint: '迁移文献库', action: () => setZoteroOpen(true) },
         { label: '导入题录文件…', hint: 'RIS / CNKI 导出', action: () => setRecordsOpen(true) },
-        { label: '导出移动端数据包…', hint: '手机端阅读', action: () => void window.api.exportMobilePack() },
-        { label: '从手机合并阅读数据…', action: () => void window.api.mergeMobileNotes() },
+        { label: '导出移动端数据包…', hint: '手机端阅读', action: () => void window.api.exportMobilePack().then(result => {
+          if (result) dlg.toast(`已导出 ${result.papers} 篇${result.omitted ? `，${result.omitted} 篇未打包，可在设置中按分类导出` : ''}`)
+        }).catch(error => dlg.toast(String(error), 'error')) },
+        { label: '从手机合并阅读数据…', action: () => void window.api.mergeMobileNotes().then(result => {
+          if (result) dlg.toast(result.conflicts.length ? `已合并可用数据，保留桌面版本 ${result.conflicts.length} 项` : '已合并手机阅读数据')
+        }).catch(error => dlg.toast(String(error), 'error')) },
         { label: '选择文献库文件夹…', action: () => void pickLibraryNow() },
         { label: '重建全库索引', action: () => void window.api.rebuildIndex() },
         { sep: true, label: '' },
@@ -636,6 +684,8 @@ export default function App(): JSX.Element {
     {
       name: '视图',
       items: [
+        { label: dock.editing?'完成布局调整':'调整工作区布局', action:()=>dock.setEditing(!dock.editing) },
+        { label:'恢复默认布局',action:dock.reset },
         { label: '研究台', hint: 'Paper 首页', action: () => setMode('home') },
         { label: '命令面板…', hint: isMac ? '⌘K' : 'Ctrl+K', action: () => setPaletteOpen(true) },
         { label: '快速记录…', hint: isMac ? '⇧⌘N' : 'Ctrl+Shift+N', action: () => setQuickCaptureOpen(true) },
@@ -677,7 +727,7 @@ export default function App(): JSX.Element {
   ]
 
   return (
-    <div
+    <DockProvider value={dock}><div
       className={`shell ${showSide?'with-assistant':''} ${focusMode?'focus-mode':''}`}
       onMouseDown={() => {
         setFloatBar(null)
@@ -692,6 +742,7 @@ export default function App(): JSX.Element {
         showSide={showSide} onToggleSide={() => setShowSide((v) => !v)} showLibraryHome={showLibraryHome} tabsCount={tabs.length}
         focusMode={focusMode} onToggleFocus={() => setFocusMode((v) => !v)} onOpenSettings={() => setShowSettings(true)}
       />
+      <LayoutToolbar/>
       {focusMode && <button className="focus-exit" onClick={() => setFocusMode(false)} title="退出专注模式（Esc）"><Icon.Exit size={13}/> 退出专注</button>}
 
       {topMode==='paper'&&!focusMode&&<WorkspaceNavigation mode={mode} libraryVisible={mode!=='home'&&(showLibraryHome||tabs.length===0)} openCount={tabs.length}
@@ -701,7 +752,7 @@ export default function App(): JSX.Element {
         onNavigate={next=>{setMode(next);setFloatBar(null)}}/>}
       <div className="body3">
         <div className={topMode === 'work' ? '' : 'pane-hidden'} style={{ display: 'flex', flex: 1, minWidth: 0 }}>
-          <WorkbenchView
+          {sessionKey && <WorkbenchView key={sessionKey} sessionKey={sessionKey + ':work'}
             visible={topMode === 'work'}
             papers={papers}
             models={models}
@@ -720,12 +771,12 @@ export default function App(): JSX.Element {
             }}
             onOpenSettings={() => setShowSettings(true)}
             activePaperId={activeId}
-          />
+          />}
         </div>
-        <div className={`paper-workspace ${topMode==='paper'?'':'pane-hidden'}`}>
+        <DockLayout group="paper-library" paired className={`paper-workspace ${topMode==='paper'?'':'pane-hidden'}`} divider={<ResizeHandle id="library" label="文献栏宽度" width={libWidth} min={240} max={560} defaultWidth={304} storageKey="pl.libW" edge="right" onWidthChange={setLibWidth} />}>
         {/* 文献栏只在阅读 / 文献库模式出现：问答、纵览、笔记、对比有自己的筛选与列表 */}
-        {showLib && mode === 'read' && (
-          <>
+        {showLib && !focusMode && mode === 'read' && (
+          <div data-panel="library" data-label="文库边栏" className="dock-lib">
             <LibraryPane
               width={libWidth}
               papers={papers}
@@ -754,15 +805,14 @@ export default function App(): JSX.Element {
               onScopeChange={patch => setLibraryScope(current => ({ ...current, ...patch }))}
               hideList={showLibraryHome && mode === 'read'}
             />
-            <ResizeHandle id="library" label="文献栏宽度" width={libWidth} min={240} max={560} defaultWidth={304} storageKey="pl.libW" edge="right" onWidthChange={setLibWidth} />
-          </>
+
+          </div>
         )}
-        <div className="workspace">
+        <div data-panel="workspace" data-label="文献工作区" className="workspace">
           {/* 研究台：今天做什么、读什么、记什么；数据全部来自当前工作区 */}
           <div className={`ov-host rh-host ${mode === 'home' ? '' : 'pane-hidden'}`}>
-            <ResearchHub
+            <ResearchHub key={settings?.libraryPath} workspaceKey={settings?.libraryPath}
               papers={papers}
-              indexed={indexedCount}
               visible={topMode==='paper' && mode==='home'}
               onOpenPaper={openPaperFromTree}
               onOpenLibrary={()=>{setMode('read');setShowLibraryHome(true);setShowLib(true)}}
@@ -777,12 +827,22 @@ export default function App(): JSX.Element {
               onOpenCompare={()=>setMode('compare')}
               onImport={addPapers}
               onQuickCapture={()=>setQuickCaptureOpen(true)}
-              onOpenWork={()=>setTopMode('work')}
-              onOpenProjects={()=>{setTopMode('work');window.dispatchEvent(new CustomEvent('cspaper:work-open-projects'))}}
+              onOpenWork={()=>{setTopMode('work');window.dispatchEvent(new Event('cspaper:open-calendar'))}}
+              onZotero={()=>setZoteroOpen(true)}
+              onSample={slug=>void window.api.loadSamples(slug).then(async result=>{
+                const papers=await refreshPapers()
+                const item=result.outcomes.find(o=>o.ok&&o.slug)
+                const paper=papers.find(p=>p.source_kind==='pdf'&&p.slug===item?.slug)
+                if(paper) openPaperFromTree(paper)
+                else dlg.toast(result.outcomes.find(o=>o.error)?.error || '没有可读的示例','error')
+              }).catch(e=>dlg.toast(String(e),'error'))}
+              onCollection={collectionId=>{setLibraryScope({view:'all',category:null,tag:null,collectionId});setMode('read');setShowLibraryHome(true)}}
+              onOpenProjects={projectId=>{setTopMode('work');window.dispatchEvent(new CustomEvent('cspaper:work-open-projects',{detail:{projectId}}))}}
             />
           </div>
           {/* 阅读区：模式切换只隐藏不卸载，保留标签页与滚动状态 */}
-          <div className={`main-win ${mode === 'read' ? '' : 'pane-hidden'}`}>
+          <DockLayout group="reader" paired className={`main-win ${mode === 'read' ? '' : 'pane-hidden'}`} enabled={!focusMode&&showSide&&!showLibraryHome&&tabs.length>0} divider={!focusMode && showSide && !showLibraryHome && tabs.length>0 ? <ResizeHandle id="assistant" label="助手栏宽度" width={sideWidth} min={300} max={700} defaultWidth={380} storageKey="pl.sideW" edge="left" onWidthChange={setSideWidth} /> : null}>
+            <div data-panel="document" data-label="正文" className="dock-reading-stage">
             <div className={`library-surface ${showLibraryHome || tabs.length===0?'':'pane-hidden'}`}><LibraryHome
                 papers={papers}
                 activeId={activeId}
@@ -802,6 +862,11 @@ export default function App(): JSX.Element {
                 tabs={tabs}
                 activeId={activeId}
                 findSignal={findSignal}
+                onMoveTab={(source,target)=>setTabs(items=>{
+                  const from=items.findIndex(item=>item.paper.id===source),to=items.findIndex(item=>item.paper.id===target)
+                  if(from<0||to<0||from===to)return items
+                  const next=[...items];next.splice(to,0,next.splice(from,1)[0]);return next
+                })}
                 onActivate={setActiveId}
                 onCloseTab={closeTab}
                 pendingJump={pendingJump}
@@ -818,10 +883,10 @@ export default function App(): JSX.Element {
                 onOpenFulltext={() => sideControl.current?.openFulltext()}
                 suppressNavi={showSide && !showLibraryHome}
               /></div>
-            {showSide && !showLibraryHome && tabs.length>0 && (
-              <ResizeHandle id="assistant" label="助手栏宽度" width={sideWidth} min={300} max={700} defaultWidth={380} storageKey="pl.sideW" edge="left" onWidthChange={setSideWidth} />)}
+
+            </div>
             {/* 问答面板常驻 + 右缘功能竖轨：面板收起时轨道仍可点击展开 */}
-            <div className="side-wrap">
+            <div data-panel="assistant" data-label="阅读助手" className="side-wrap">
               <SidePanel
                 ref={sideControl}
                 width={sideWidth}
@@ -831,7 +896,7 @@ export default function App(): JSX.Element {
                 onJump={jumpTo}
                 onDeleteHighlight={onDeleteHighlight}
                 onPapersChanged={refreshPapers}
-                collapsed={!showSide || showLibraryHome || tabs.length===0}
+                collapsed={focusMode || !showSide || showLibraryHome || tabs.length===0}
                 onTabChange={setSideTab}
                 models={models}
                 profiles={profiles}
@@ -847,9 +912,10 @@ export default function App(): JSX.Element {
               />
               
             </div>
-          </div>
+          </DockLayout>
           {/* 对话区：同样常驻，保留对话历史 */}
-          <div className={`chat-wrap ${mode === 'chat' ? '' : 'pane-hidden'}`}>
+          <DockLayout group="paper-citations" paired className={`chat-wrap ${mode === 'chat' ? '' : 'pane-hidden'}`} divider={refView?<ResizeHandle id="citation" label="引用原文栏宽度" width={refWidth} min={320} max={900} defaultWidth={460} storageKey="pl.refW" edge="left" onWidthChange={setRefWidth} />:null}>
+            <div className="dock-chat-body" data-panel="chat" data-label="文献问答">
             <ChatView
               papers={papers}
               paperCount={papers.length}
@@ -871,15 +937,16 @@ export default function App(): JSX.Element {
               onFs={changeFs}
               onOpenSettings={() => setShowSettings(true)}
           />
+            </div>
             {refView && (
-              <>
-                <ResizeHandle id="citation" label="引用原文栏宽度" width={refWidth} min={320} max={900} defaultWidth={460} storageKey="pl.refW" edge="left" onWidthChange={setRefWidth} /><RefViewer paper={refView.paper} page={refView.page} snippet={refView.snippet} probe={refView.probe} documentVersion={refView.documentVersion} width={refWidth} onClose={() => setRefView(null)} />
-              </>
+              <div className="dock-ref" data-panel="reference" data-label="引用原文">
+                <RefViewer paper={refView.paper} page={refView.page} snippet={refView.snippet} probe={refView.probe} documentVersion={refView.documentVersion} width={refWidth} onClose={() => setRefView(null)} />
+              </div>
             )}
-          </div>
+          </DockLayout>
           {/* 对比区：AI 多文献横向对比表格 */}
           <div className={`cmp-host ${mode === 'compare' ? '' : 'pane-hidden'}`}>
-            <CompareView papers={papers} onJump={openCite} />
+            <CompareView workspaceKey={settings?.libraryPath} visible={mode==='compare'&&topMode==='paper'} papers={papers} onJump={openCite} />
           </div>
           {/* 纵览区：文献总表 + 知识网络 + 统计 */}
           <div className={`ov-host ${mode === 'overview' ? '' : 'pane-hidden'}`}>
@@ -892,7 +959,7 @@ export default function App(): JSX.Element {
           {/* 内置文献浏览器：站点快捷入口 + Connector 扩展 + 一键保存入库 */}
           <WebSearchView visible={topMode==='paper' && mode==='web'} />
         </div>
-        </div>
+        </DockLayout>
       </div>
 
       <div className="statusbar">
@@ -912,7 +979,7 @@ export default function App(): JSX.Element {
         </span>
       </div>
 
-      {floatBar && (
+      {floatBar && topMode==='paper' && mode==='read' && !showLibraryHome && floatBar.paper.id===activeId && (
         <div
           className="float-bar"
           style={{ left: Math.min(floatBar.x, window.innerWidth - 260), top: Math.min(floatBar.y + 24, window.innerHeight - 50) }}
@@ -926,11 +993,12 @@ export default function App(): JSX.Element {
           </span>
           <button onClick={() => doTranslate(floatBar.text)}>翻译</button>
           <button onClick={() => doExplain(floatBar.text)}>解释</button>
-          <button title="把这段内容加入科研任务（可在 Work → 项目查看）" onClick={() => void addSelectionToTask(floatBar.text)}>加入任务</button>
+          <button title="携带原文、页码和文档版本创建任务草稿" onClick={() => sendSelectionToWork()}>交给 Work</button>
         </div>
       )}
-      {showSettings && settings && (
-        <SettingsDialog settings={settings} indexed={indexedCount} indexInfo={indexInfo} onSave={saveSettings} onRescanned={refreshPapers} onClose={() => setShowSettings(false)} />
+      {(showSettings || zoteroSettingsOpen) && settings && (
+        <SettingsDialog settings={settings} indexed={indexedCount} indexInfo={indexInfo} onSave={saveSettings} onRescanned={refreshPapers}
+          initialSection={zoteroSettingsOpen ? 'zoterosync' : undefined} onClose={() => { setShowSettings(false); setZoteroSettingsOpen(false) }} />
       )}
       {importFiles !== null && settings && (
         <ImportDialog
@@ -945,7 +1013,8 @@ export default function App(): JSX.Element {
       )}
       {quickCaptureOpen && <QuickCaptureDialog open onClose={() => setQuickCaptureOpen(false)} />}
       {webReaderUrl && <WebReaderView url={webReaderUrl} onClose={() => setWebReaderUrl(null)} />}
-      {zoteroOpen && <ZoteroImportDialog initialCats={cats} onClose={() => setZoteroOpen(false)} onFinished={() => void refreshPapers()} />}
+      {zoteroOpen && <ZoteroImportDialog initialCats={cats} onClose={() => setZoteroOpen(false)} onFinished={() => void refreshPapers()}
+        onOpenSync={() => { setZoteroOpen(false); setZoteroSettingsOpen(true) }} />}
       {recordsOpen && <RecordsDialog initialCats={cats} onClose={() => setRecordsOpen(false)} onFinished={() => void refreshPapers()} />}
       <OnlineAddDialog open={onlineOpen} cats={cats} onClose={() => setOnlineOpen(false)} onDone={() => void refreshPapers()} />
       {paletteOpen && (
@@ -974,11 +1043,12 @@ export default function App(): JSX.Element {
             { id: 'theme', label: '切换 深色/浅色 主题', hint: '界面', run: () => void saveSettings({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }) },
             { id: 'sidebar', label: showLib ? '隐藏文献侧栏' : '显示文献侧栏', hint: '视图', run: () => setShowLib((v) => !v) },
             { id: 'samples', label: '载入示例文献', hint: '首次使用：3 篇示例 PDF', run: () => { setTopMode('paper'); setMode('read'); setShowLibraryHome(true); void window.api.loadSamples().then(r => dlg.toast(r.outcomes.filter(o => o.ok).length ? `已载入 ${r.outcomes.filter(o => o.ok).length} 篇示例文献` : (r.outcomes[0]?.error ?? '载入失败'))).then(() => refreshPapers()).catch(error => dlg.toast(String(error).replace(/^Error: /, '').slice(0, 140), 'error')) } },
+            { id:'layout',label:'调整工作区布局',hint:'拖动面板，按方向键调整',run:()=>dock.setEditing(true) },
             { id: 'panel', label: showSide ? '隐藏问答面板' : '显示问答面板', hint: '视图', run: () => setShowSide((v) => !v) },
             { id: 'reload', label: '重新加载窗口', hint: '视图', run: () => location.reload() }
           ]}
         />
       )}
-    </div>
+    </div></DockProvider>
   )
 }

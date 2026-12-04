@@ -1,3 +1,5 @@
+import { apiFormatOf } from '../../shared/settings-models'
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateText, streamText } from 'ai'
 import type { ModelBindingSnapshot, ModelError } from '../../shared/models'
@@ -31,6 +33,10 @@ function sdkModel(binding:ModelBindingSnapshot,options:TransportOptions) {
   if(!binding.apiBase)throw new ModelProviderError('provider_error','未配置模型端点',false)
   const url=new URL(binding.apiBase)
   if(!options.apiKey&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname))throw new ModelProviderError('missing_key','所选模型配置尚未填写 API Key',false)
+  if (apiFormatOf(binding)==='anthropic-messages') {
+    const baseURL = binding.apiBase.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1'
+    return createAnthropic({baseURL,apiKey:options.apiKey,fetch:options.fetch})(binding.model)
+  }
   const provider=createOpenAICompatible({name:binding.provider,baseURL:binding.apiBase,apiKey:options.apiKey||undefined,fetch:async(url,init)=>{
     if(init?.body) {
       const body=JSON.parse(String(init.body)) as Record<string,unknown>

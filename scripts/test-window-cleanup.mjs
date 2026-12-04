@@ -82,7 +82,8 @@ try {
   const deadline=Date.now()+10000
   while(!modelRequestSeen&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100))
   if(!modelRequestSeen)throw new Error('model request never arrived')
-  await page.close({runBeforeUnload:false})
+  if(process.env.CSPAPER_E2E_BACKGROUND==='1') await page.evaluate(()=>window.cspaperTest.closeWindow()).catch(()=>{})
+  else await page.close({runBeforeUnload:false})
   const exitDeadline=Date.now()+15000
   while(app.exitCode===null&&Date.now()<exitDeadline)await new Promise(resolve=>setTimeout(resolve,100))
   if(app.exitCode===null)throw new Error('application did not exit after renderer destruction')

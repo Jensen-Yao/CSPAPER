@@ -478,7 +478,7 @@ export default function LibraryPane({
           <span style={{ flex: 1 }} />
           <span className="cat-count">{papersView.length}</span>
         </div>
-        <button className="add-btn" onClick={onAddPapers} title="导入 PDF，AI 自动归类；也可拖入窗口">
+        {!hideList && <>        <button className="add-btn" onClick={onAddPapers} title="导入 PDF，AI 自动归类；也可拖入窗口">
           <Icon.Plus size={13} />
           添加 PDF
         </button>
@@ -488,6 +488,7 @@ export default function LibraryPane({
             命令
           </button>
         </div>
+        </>}
         {/* 重建索引入口收敛到 文件菜单 / 命令面板 / 设置（侧栏不再常驻，减少堆叠） */}
       </div>
       <div className="lib-files">

@@ -1,28 +1,24 @@
 // AI 域 IPC：深度搜索 / 小结 / 对比表 / 详情 / 图谱 / 笔记 / LLM 流式
 import { ipcMain } from 'electron'
+import { z } from 'zod'
+import { comparisonConfigSchema, comparisonSelectionSchema } from '../../shared/comparison'
 import * as dbmod from '../db'
 import { hybridSearch } from '../ingest'
 import { testLLM } from '../llm'
 import { embed } from '../embed'
 import {
-  listCompare,
-  createCompare,
-  deleteCompare,
-  saveCompare,
-  generateCells,
   summarizePaper,
   deepSearch,
-  exportCompare,
   paperDetail,
   getExtract,
   extractPaper,
   extractPaperField,
   getMyNotesText,
   saveMyNotesText,
-  knowledgeGraph,
-  type CompareData
+  knowledgeGraph
 } from '../insight'
-import { createComparison, updateComparison } from '../comparison-service'
+import { cancelComparison, claimCompare, configureCompare, createCompare, currentComparisonWorkspace, deleteCompare,
+  editCompareCell, exportCompare, generateComparison, getCompare, listCompare, setComparisonPublisher, synthesizeComparison } from '../comparison-service'
 import type { IpcCtx } from './context'
 
 export function registerAiIpc(ctx: IpcCtx): void {
@@ -33,19 +29,28 @@ export function registerAiIpc(ctx: IpcCtx): void {
 
   // AI 文献卡片小结 / AI 对比表格（可追溯引用）
   ipcMain.handle('papers:summarize', (_e, id: number) => summarizePaper(id))
-  ipcMain.handle('compare:list', () => listCompare())
-  ipcMain.handle('compare:create', (_e, title?: string) => createCompare(title))
-  ipcMain.handle('compare:delete', (_e, id: number) => deleteCompare(id))
-  ipcMain.handle('compare:save', (_e, id: number, data: CompareData) => saveCompare(id, data))
-  ipcMain.handle('compare:generate', (_e, paperId: number, dimensions: string[]) => generateCells(paperId, dimensions, send))
-  ipcMain.handle('comparison:create', (_e, paperIds: number[], dimensions?: string[]) => createComparison(paperIds, dimensions))
-  ipcMain.handle('comparison:update', (_e, id: number, paperIds: number[], dimensions: string[]) => updateComparison(id, paperIds, dimensions))
-  ipcMain.handle('compare:export', (_e, id: number, format: 'md' | 'csv') => exportCompare(id, format, ctx.getWin()))
+  setComparisonPublisher(table => { if (table.workspaceId === currentComparisonWorkspace()) send('compare:changed', table) })
+  ipcMain.handle('compare:list', () => listCompare(currentComparisonWorkspace()))
+  ipcMain.handle('compare:get', (_e, id: number) => getCompare(id,currentComparisonWorkspace()))
+  ipcMain.handle('compare:create', (_e, title?: string,paperIds?:number[]) => createCompare(currentComparisonWorkspace(), title,paperIds))
+  ipcMain.handle('compare:claim', (_e, id: number) => claimCompare(id,currentComparisonWorkspace()))
+  ipcMain.handle('compare:delete', (_e, id: number, revision: number) => deleteCompare(id,currentComparisonWorkspace(),revision))
+  ipcMain.handle('compare:configure', (_e, id: number, revision: number, data: unknown) =>
+    configureCompare(id,currentComparisonWorkspace(),revision,comparisonConfigSchema.parse(data)))
+  ipcMain.handle('compare:edit-cell', (_e, id: number, revision: number, paperId: number, columnId: string, input: unknown) =>
+    editCompareCell(id,currentComparisonWorkspace(),revision,paperId,columnId,z.object({ text: z.string().optional(), locked: z.boolean() }).parse(input)))
+  ipcMain.handle('compare:generate', (_e, id: number, selection: unknown) =>
+    generateComparison(id,comparisonSelectionSchema.parse(selection),{ workspaceId: currentComparisonWorkspace() }))
+  ipcMain.handle('compare:analyze', (_e, id: number) => synthesizeComparison(id,{ workspaceId: currentComparisonWorkspace() }))
+  ipcMain.handle('compare:cancel', (_e, id: number) => cancelComparison(id,currentComparisonWorkspace()))
+  ipcMain.handle('compare:export', (_e, id: number, format: unknown) =>
+    exportCompare(id,currentComparisonWorkspace(),z.enum(['md','csv']).parse(format),ctx.getWin()))
   ipcMain.handle('papers:detail', (_e, id: number) => paperDetail(id))
   ipcMain.handle('papers:extract-get', (_e, id: number) => getExtract(id))
   ipcMain.handle('papers:similar', async (_e, id: number) => {
     const db = dbmod.getDb()
-    const p = db.prepare('SELECT id, title, abstract, summary FROM papers WHERE id=?').get(id) as
+    const workspaceId=currentComparisonWorkspace()
+    const p = db.prepare('SELECT id, title, abstract, summary FROM active_papers WHERE id=?').get(id) as
       | { id: number; title: string; abstract: string | null; summary: string | null }
       | undefined
     if (!p) return []
@@ -55,7 +60,7 @@ export function registerAiIpc(ctx: IpcCtx): void {
     const query = `${p.title}\n${(p.abstract || p.summary || '').slice(0, 300)}`.trim()
     const seenScore = new Map<number, number>()
     try {
-      const pvs = db.prepare('SELECT id, pvec FROM papers WHERE pvec IS NOT NULL AND id != ?').all(id) as Array<{ id: number; pvec: Buffer }>
+      const pvs = db.prepare('SELECT id, pvec FROM active_papers WHERE pvec IS NOT NULL AND id != ?').all(id) as Array<{ id: number; pvec: Buffer }>
       if (pvs.length > 0) {
         const { embed } = await import('../embed')
         const { vectors: qvs } = await embed([query], true)
@@ -74,7 +79,7 @@ export function registerAiIpc(ctx: IpcCtx): void {
     } catch {
       /* embed 不可用（未配 Key 且本地模型未下载）时只用通道 2 */
     }
-    const rs = await hybridSearch(p.title.slice(0, 120), undefined, 8)
+    const rs = await hybridSearch(p.title.slice(0, 120), undefined, 8,undefined,undefined,workspaceId)
     rs.forEach((r, i) => {
       if (r.paperId === id) return
       seenScore.set(r.paperId, (seenScore.get(r.paperId) ?? 0) + 1 / (60 + i + 1))

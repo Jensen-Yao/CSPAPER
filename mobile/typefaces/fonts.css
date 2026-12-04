@@ -1,0 +1,11 @@
+@font-face{font-family:'CSPaper Mobile Sans';src:url('mobile-sans-vf.woff2') format('woff2');font-weight:250 900;font-display:swap}
+@font-face{font-family:'CSPaper Mobile Song';src:url('mobile-song-vf.woff2') format('woff2');font-weight:250 900;font-display:swap}
+@font-face{font-family:'CSPaper Mobile Kai';src:url('mobile-kai.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:'CSPaper Mobile Times';src:local('Times New Roman'),url('mobile-times.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:'CSPaper Mobile Times';src:local('Times New Roman Bold'),url('mobile-times-strong.ttf') format('truetype');font-weight:600 900;font-display:swap}
+
+:root{
+  --font-ui:'CSPaper Mobile Sans',system-ui,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;
+  --font-title:'CSPaper Mobile Times','方正小标宋简体',FZXiaoBiaoSong-B05,'CSPaper Mobile Song','Songti SC',serif;
+  --font-quote:'CSPaper Mobile Times',KaiTi,STKaiti,'CSPaper Mobile Kai','CSPaper Mobile Song',serif;
+}

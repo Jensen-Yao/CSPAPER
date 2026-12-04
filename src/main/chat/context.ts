@@ -19,15 +19,15 @@ export function buildContextSnapshot(input:{conversationId:string;runId:string;w
   for(const ref of input.refs) {
     if('workspaceId' in ref&&ref.workspaceId!==input.workspaceId) {diagnostics.push(fail('workspace_mismatch','上下文对象不属于当前工作区'));continue}
     if(ref.kind==='paper') {
-      const paper=getDb().prepare('SELECT id FROM active_papers WHERE id=?').get(ref.paperId)
+      const paper=getDb().prepare('SELECT id FROM papers WHERE id=? AND library_root=? AND deleted_at IS NULL AND missing_at IS NULL').get(ref.paperId,workspace?.normalizedRoot??'')
       if(!paper) {diagnostics.push(fail('paper_missing',`文献 #${ref.paperId} 不存在或不可见`));continue}
       refs.push(ref);used+=200
     } else if(ref.kind==='selection') {
-      const paper=getDb().prepare('SELECT id FROM active_papers WHERE id=?').get(ref.paperId)
+      const paper=getDb().prepare('SELECT id FROM papers WHERE id=? AND library_root=? AND deleted_at IS NULL AND missing_at IS NULL').get(ref.paperId,workspace?.normalizedRoot??'')
       if(!paper) {diagnostics.push(fail('paper_missing',`文献 #${ref.paperId} 不存在或不可见`));continue}
       used+=ref.text.length;refs.push(ref)
     } else if(ref.kind==='category') {
-      const exists=getDb().prepare('SELECT DISTINCT category FROM active_papers WHERE category=?').get(ref.name)
+      const exists=getDb().prepare('SELECT category FROM papers WHERE category=? AND library_root=? AND deleted_at IS NULL').get(ref.name,workspace?.normalizedRoot??'')
       if(!exists) {diagnostics.push(fail('category_missing',`分类 ${ref.name} 不存在`));continue}
       refs.push(ref);used+=120
     } else if(ref.kind==='collection'||ref.kind==='saved_search') {

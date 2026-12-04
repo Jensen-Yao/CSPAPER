@@ -6,6 +6,8 @@ import { extractPagesCached } from './ingest'
 import { jobModelBinding, modelJobText } from './chat/jobs'
 import { parseModelJsonObject } from './chat/planning'
 import { fieldsToCsl, importTranslated } from './translators'
+import { readLocalReferences, referenceDoi } from '../shared/citation-graph'
+import { documentVersion } from './chat/context'
 
 export interface RefEntry {
   title: string
@@ -13,6 +15,8 @@ export interface RefEntry {
   year?: string
   venue?: string
   doi?: string
+  page?: number
+  ordinal?: number
   // 原始条目文本（LLM 不可用 / 解析失败时的兜底展示）
   raw: string
 }
@@ -33,6 +37,10 @@ function ensureTable(): void {
     json TEXT,
     created_at TEXT DEFAULT (datetime('now'))
   );`)
+  const columns = getDb().prepare('PRAGMA table_info(refs_cache)').all() as Array<{ name: string }>
+  if (!columns.some(column => column.name === 'document_version')) {
+    getDb().exec('ALTER TABLE refs_cache ADD COLUMN document_version TEXT')
+  }
   tableReady = true
 }
 
@@ -107,13 +115,13 @@ async function structureWithLlm(entries: string[]): Promise<Array<Partial<RefEnt
 export async function listRefs(paperId: number): Promise<RefsResult> {
   ensureTable()
   const db = getDb()
-  const row = db.prepare('SELECT id, title, path FROM papers WHERE id=?').get(paperId) as
+  const row = db.prepare('SELECT id, title, path FROM active_papers WHERE id=?').get(paperId) as
     | { id: number; title: string; path: string }
     | undefined
   if (!row) return { ok: false, refs: [], error: '论文不存在' }
 
-  // 缓存命中：直接返回（条目列表不随时间变化，除非重新获取）
-  const hit = db.prepare('SELECT json FROM refs_cache WHERE paper_id=?').get(paperId) as { json: string } | undefined
+  const version = documentVersion(row.path)
+  const hit = db.prepare('SELECT json FROM refs_cache WHERE paper_id=? AND document_version=?').get(paperId, version) as { json: string } | undefined
   if (hit) {
     try {
       return { ok: true, refs: JSON.parse(hit.json) as RefEntry[], cached: true }
@@ -128,30 +136,35 @@ export async function listRefs(paperId: number): Promise<RefsResult> {
   } catch (err) {
     return { ok: false, refs: [], error: `无法读取 PDF：${String(err).slice(0, 160)}` }
   }
-  const region = refsRegion(pages.slice(-4).join('\n'))
-  const entries = splitEntries(region)
+  const local = readLocalReferences(pages).slice(0, 200)
+  const entries = local.length ? local.map(ref => ref.raw) : splitEntries(refsRegion(pages.slice(-4).join('\n')))
   if (entries.length === 0) return { ok: true, refs: [] } // 未识别到条目（不写缓存，PDF 同步完成后可重试）
 
   // 有 API Key 用 LLM 结构化；失败/未配置降级：title 取 raw 前 120 字
   const parsed = await structureWithLlm(entries)
   const refs: RefEntry[] = entries.map((raw, i) => {
     const p = parsed?.[i]
+    const anchored = local[i]
+    const doi = anchored?.doi ?? referenceDoi(raw)
     if (p?.title) {
       return {
         title: p.title,
         ...(p.authors ? { authors: p.authors } : {}),
         ...(p.year ? { year: p.year } : {}),
         ...(p.venue ? { venue: p.venue } : {}),
-        ...(p.doi ? { doi: p.doi } : {}),
+        ...(doi ? { doi } : {}),
+        ...(anchored ? { page: anchored.page, ordinal: anchored.ordinal } : {}),
         raw
       }
     }
-    return { title: raw.slice(0, 120), raw }
+    return { title: anchored?.title ?? raw.slice(0, 120), raw, ...(doi ? { doi } : {}),
+      ...(anchored ? { page: anchored.page, ordinal: anchored.ordinal } : {}) }
   })
 
+  if (version !== documentVersion(row.path)) return { ok: false, refs: [], error: 'PDF 已更新，请重新获取参考文献' }
   db.prepare(
-    "INSERT INTO refs_cache(paper_id,json,created_at) VALUES(?,?,datetime('now')) ON CONFLICT(paper_id) DO UPDATE SET json=excluded.json, created_at=excluded.created_at"
-  ).run(paperId, JSON.stringify(refs))
+    "INSERT INTO refs_cache(paper_id,json,document_version,created_at) VALUES(?,?,?,datetime('now')) ON CONFLICT(paper_id) DO UPDATE SET json=excluded.json, document_version=excluded.document_version, created_at=excluded.created_at"
+  ).run(paperId, JSON.stringify(refs), version)
   return { ok: true, refs }
 }
 
@@ -159,9 +172,9 @@ export async function listRefs(paperId: number): Promise<RefsResult> {
 export async function importRef(paperId: number, index: number, category?: string): Promise<{ ok: boolean; slug?: string; error?: string }> {
   ensureTable()
   const db = getDb()
-  const row = db.prepare('SELECT id, title FROM papers WHERE id=?').get(paperId) as { id: number; title: string } | undefined
+  const row = db.prepare('SELECT id, title, path FROM active_papers WHERE id=?').get(paperId) as { id: number; title: string; path: string } | undefined
   if (!row) return { ok: false, error: '论文不存在' }
-  const hit = db.prepare('SELECT json FROM refs_cache WHERE paper_id=?').get(paperId) as { json: string } | undefined
+  const hit = db.prepare('SELECT json FROM refs_cache WHERE paper_id=? AND document_version=?').get(paperId, documentVersion(row.path)) as { json: string } | undefined
   if (!hit) return { ok: false, error: '请先获取参考文献列表' }
   let refs: RefEntry[]
   try {

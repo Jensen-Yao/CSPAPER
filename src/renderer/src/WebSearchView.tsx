@@ -1,11 +1,16 @@
+import { DockLayout } from './DockLayout'
 // 内置学术搜索引擎（v0.7.1）：
 // 起始页 = 大搜索框 +「聚合检索」（免 Key 学术 API 原生结果列表，可一键入库）+ 站点直达检索（关键词拼进各站搜索 URL）；
 // web 模式 = <webview>（persist:cspaper-web 分区，主进程已装 CSPAPER Connector 扩展 + PDF 下载自动入库）。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
+import { academicPartition, academicSiteForUrl } from '../../shared/academic-sites'
+import { ACADEMIC_SOURCES, type AcademicHit, type AcademicSource } from '../../shared/web'
+import type { ResearchProject } from '../../shared/projects'
 import './websearch.css'
 import * as Icon from './Icon'
 import BrandIcon from './BrandIcon'
+import AcademicSiteCards from './AcademicSiteCards'
 import { dispatchWorkspaceAction } from './workspace-actions'
 
 // <webview> 的 JSX 属性由 @types/react（WebViewHTMLAttributes）内置提供，无需自行声明
@@ -19,45 +24,22 @@ function webVersion(url:string,title:string,snippet:string):string {
   return `web:${hash.toString(16)}:${snippet.length}`
 }
 
-// 站点直达检索：关键词直接拼进该站的搜索结果页
-const ENGINES: Array<{ label: string; host: string; home: string; search: (q: string) => string }> = [
-  { label: '谷歌学术', host: 'scholar.google.com', home: 'https://scholar.google.com', search: (q) => `https://scholar.google.com/scholar?q=${encodeURIComponent(q)}` },
-  { label: '知网', host: 'kns.cnki.net', home: 'https://kns.cnki.net', search: (q) => `https://kns.cnki.net/kns8s/defaultresult/index?kw=${encodeURIComponent(q)}&korder=SU` },
-  { label: '万方', host: 'd.wanfangdata.com.cn', home: 'https://d.wanfangdata.com.cn', search: (q) => `https://s.wanfangdata.com.cn/paper?q=${encodeURIComponent(q)}` },
-  { label: '百度学术', host: 'xueshu.baidu.com', home: 'https://xueshu.baidu.com', search: (q) => `https://xueshu.baidu.com/s?wd=${encodeURIComponent(q)}` },
-  { label: 'arXiv', host: 'arxiv.org', home: 'https://arxiv.org', search: (q) => `https://arxiv.org/search/?query=${encodeURIComponent(q)}&searchtype=all` },
-  { label: 'PubMed', host: 'pubmed.ncbi.nlm.nih.gov', home: 'https://pubmed.ncbi.nlm.nih.gov', search: (q) => `https://pubmed.ncbi.nlm.nih.gov/?term=${encodeURIComponent(q)}` },
-  { label: 'Semantic Scholar', host: 'www.semanticscholar.org', home: 'https://www.semanticscholar.org', search: (q) => `https://www.semanticscholar.org/search?q=${encodeURIComponent(q)}` },
-  { label: 'X-MOL', host: 'www.x-mol.com', home: 'https://www.x-mol.com', search: (q) => `https://www.x-mol.com/search/q?option=${encodeURIComponent(q)}` }
-]
-
-interface AggHit {
-  title: string
-  authors: string
-  year: number | null
-  venue: string
-  doi?: string
-  url?: string
-  abstract?: string
-  source: string // 来源引擎名
-  csl: Record<string, unknown>
+const SOURCE_NAMES: Record<AcademicSource, string> = {
+  crossref: 'Crossref', openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar', arxiv: 'arXiv', pubmed: 'PubMed'
 }
 
 // 地址栏输入 → 可导航 URL：已有协议原样，否则自动补 https://；像搜索词（含空格/中文且无点号）返回空交给搜索引擎
 function normalizeUrl(raw: string): string {
   const s = raw.trim()
   if (!s) return ''
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const url = new URL(s)
+      return !url.username && !url.password ? url.href : ''
+    } catch { return '' }
+  }
   if (/^[\w.-]+\.[a-z]{2,}(\/|$|:\d)/i.test(s)) return 'https://' + s
   return '' // 不是 URL，是搜索词
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
-  }
 }
 
 type SaveState = { kind: 'idle' | 'busy' | 'ok' | 'err'; text: string; tip?: string }
@@ -75,14 +57,25 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
   const [copied, setCopied] = useState(false)
   const [toast, setToast] = useState('')
   const [hintOn, setHintOn] = useState(() => localStorage.getItem(HINT_KEY) !== '1')
+  const [browserTarget, setBrowserTarget] = useState({ partition: 'persist:cspaper-web', url: 'about:blank' })
+  const navigation = useRef(0)
 
   // 聚合检索状态
   const [q, setQ] = useState('')
   const [searching, setSearching] = useState(false)
-  const [hits, setHits] = useState<AggHit[] | null>(null)
+  const [hits, setHits] = useState<AcademicHit[] | null>(null)
   const [searchErr, setSearchErr] = useState('')
-  const [importedSlugs, setImportedSlugs] = useState<Record<number, string>>({})
-  const [importing, setImporting] = useState<number | null>(null)
+  const [searchErrors, setSearchErrors] = useState<Array<{ source: string; message: string }>>([])
+  const [providers, setProviders] = useState<AcademicSource[]>([...ACADEMIC_SOURCES])
+  const [sourceFilter, setSourceFilter] = useState('')
+  const [yearFilter, setYearFilter] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [imported, setImported] = useState<Record<string, number>>({})
+  const [importing, setImporting] = useState(false)
+  const [collectionStatus, setCollectionStatus] = useState('')
+  const [projectId, setProjectId] = useState('')
+  const [projects, setProjects] = useState<ResearchProject[]>([])
+  const searchGeneration = useRef(0)
   const [recent, setRecent] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as string[]
@@ -121,6 +114,9 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
       if (e.isMainFrame) syncNav(e.url)
     }
     const onTitle = (e: Electron.PageTitleUpdatedEvent): void => setPageTitle(e.title)
+    const onFail = (event: Electron.DidFailLoadEvent): void => {
+      if (event.isMainFrame && event.errorCode !== -3) showToast('页面未能打开，请检查网络或重试。')
+    }
     // 旧式弹窗事件：拦截外部新窗（allowpopups 未开时本就不弹），仅提示
     const onNewWindow = (e: Event): void => {
       e.preventDefault()
@@ -131,6 +127,7 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
     wv.addEventListener('did-navigate', onNav)
     wv.addEventListener('did-navigate-in-page', onNavInPage)
     wv.addEventListener('page-title-updated', onTitle)
+    wv.addEventListener('did-fail-load', onFail)
     wv.addEventListener('new-window', onNewWindow as EventListener)
     return () => {
       wv.removeEventListener('did-start-loading', onStart)
@@ -138,9 +135,10 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
       wv.removeEventListener('did-navigate', onNav)
       wv.removeEventListener('did-navigate-in-page', onNavInPage)
       wv.removeEventListener('page-title-updated', onTitle)
+      wv.removeEventListener('did-fail-load', onFail)
       wv.removeEventListener('new-window', onNewWindow as EventListener)
     }
-  }, [])
+  }, [browserTarget.partition])
 
   useEffect(
     () => () => {
@@ -151,108 +149,120 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
     []
   )
 
-  const nav = (raw: string): void => {
-    const u = normalizeUrl(raw)
-    if (!u) return
-    setMode('web')
-    setAddr(u)
-    void webRef.current?.loadURL(u).catch(() => {})
+  const nav = async (raw: string): Promise<void> => {
+    const url = normalizeUrl(raw)
+    if (!url) return
+    const generation = ++navigation.current
+    const site = academicSiteForUrl(url)
+    const partition = site ? academicPartition(site.id) : 'persist:cspaper-web'
+    try {
+      if (site) await window.api.webSiteSession({ siteId: site.id, action: 'open' })
+      else if ((await window.api.getSettings()).webEnabled === false) throw new Error('联网已在设置中关闭')
+      if (generation !== navigation.current) return
+      setMode('web')
+      setAddr(url)
+      setPageUrl(url)
+      setPageTitle('')
+      setSave({ kind: 'idle', text: '保存此页' })
+      if (browserTarget.partition === partition) await webRef.current?.loadURL(url)
+      else setBrowserTarget({ partition, url })
+    } catch (cause) {
+      if (generation === navigation.current) showToast(String(cause).replace(/^Error:\\s*/, ''))
+    }
   }
 
-  // ---------- 聚合检索：Crossref / OpenAlex 等免 Key 学术 API（translators 检索型脚本） ----------
   const runAgg = (query: string): void => {
     const term = query.trim()
-    if (!term) return
+    if (!term || !providers.length || importing) return
+    const generation = ++searchGeneration.current
     setMode('home')
     setQ(term)
     setSearching(true)
     setHits(null)
     setSearchErr('')
-    setImportedSlugs({})
-    const next = [term, ...recent.filter((r) => r !== term)].slice(0, 8)
+    setSearchErrors([])
+    setSelected(new Set())
+    setImported({})
+    setCollectionStatus('')
+    setSourceFilter('')
+    setYearFilter('')
+    const next = [term, ...recent.filter(item => item !== term)].slice(0, 8)
     setRecent(next)
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(next))
-    } catch {
-      /* 忽略 */
-    }
-    void Promise.all([
-      window.api.translatorsSearch(term).catch(() => [] as Array<Record<string, unknown>>),
-      // 统一学术检索：Semantic Scholar / arXiv / PubMed（Crossref / OpenAlex 仍由脚本提供完整题录）
-      window.api.webSearch({ query: term, limit: 30, general: false, academic: true }).catch(() => ({ hits: [], sources: [], errors: [] }))
-    ])
-      .then(([raw, extra]) => {
-        const hitsOut: AggHit[] = raw
-          .map((h) => {
-            const { translator, translatorId, ...csl } = h as Record<string, unknown> & { translator?: string; translatorId?: string }
-            const year = ((csl.issued as { 'date-parts'?: number[][] } | undefined)?.['date-parts']?.[0]?.[0] ?? null) as number | null
-            const authors = ((csl.author ?? []) as Array<{ given?: string; family?: string; literal?: string }>)
-              .map((a) => a.literal ?? [a.given, a.family].filter(Boolean).join(' '))
-              .slice(0, 6)
-              .join(', ')
-            const ct = csl['container-title']
-            return {
-              title: String(csl.title ?? ''),
-              authors,
-              year: typeof year === 'number' ? year : null,
-              venue: Array.isArray(ct) ? String(ct[0] ?? '') : String(ct ?? ''),
-              doi: typeof csl.DOI === 'string' ? csl.DOI : undefined,
-              url: typeof csl.URL === 'string' ? csl.URL : undefined,
-              abstract: typeof csl.abstract === 'string' ? csl.abstract : undefined,
-              source: String(translator ?? '聚合'),
-              csl: csl as Record<string, unknown>
-            }
-          })
-          .filter((h) => h.title)
-        const seenDoi = new Set(hitsOut.map((h) => (h.doi || '').toLowerCase()).filter(Boolean))
-        const seenUrl = new Set(hitsOut.map((h) => h.url))
-        for (const hit of extra.hits) {
-          const doi = (hit.doi || '').toLowerCase()
-          if (!hit.title || (doi && seenDoi.has(doi)) || seenUrl.has(hit.url)) continue
-          seenDoi.add(doi)
-          seenUrl.add(hit.url)
-          const authors = (hit.authors || '').split(/[,，;；]/).map((a) => a.trim()).filter(Boolean)
-          hitsOut.push({
-            title: hit.title, authors: authors.slice(0, 6).join(', '), year: hit.year ?? null, venue: '', doi: hit.doi, url: hit.url, abstract: hit.snippet, source: hit.source === 'semantic_scholar' ? 'Semantic Scholar' : hit.source === 'arxiv' ? 'arXiv' : hit.source === 'pubmed' ? 'PubMed' : hit.source,
-            csl: { type: hit.doi ? 'article-journal' : 'webpage', title: hit.title, URL: hit.url, ...(hit.doi ? { DOI: hit.doi } : {}), ...(authors.length ? { author: authors.map((a) => ({ literal: a })) } : {}), ...(hit.year ? { issued: { 'date-parts': [[hit.year]] } } : {}), ...(hit.snippet ? { abstract: hit.snippet } : {}), ...(hit.pdfUrl ? { link: [{ URL: hit.pdfUrl }] } : {}) }
-          })
-        }
-        setHits(hitsOut)
-        if (hitsOut.length === 0) setSearchErr('没有检索到结果——换个关键词试试，或用下方站点直达在谷歌学术/知网里搜')
-      })
-      .catch((e) => setSearchErr(String(e).slice(0, 160)))
-      .finally(() => setSearching(false))
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+    void window.api.academicSearch({ query: term, providers }).then(result => {
+      if (generation !== searchGeneration.current) return
+      setHits(result.hits)
+      setSearchErrors(result.errors)
+    }).catch(cause => {
+      if (generation === searchGeneration.current) setSearchErr(String(cause).replace(/^Error:\\s*/, ''))
+    }).finally(() => {
+      if (generation === searchGeneration.current) setSearching(false)
+    })
   }
 
-  // 地址栏回车：像 URL 就导航，否则当搜索词进聚合检索
   const addrGo = (): void => {
-    const u = normalizeUrl(addr.trim())
-    if (u) nav(u)
-    else runAgg(addr.trim())
+    const url = normalizeUrl(addr)
+    if (url) void nav(url)
+    else runAgg(addr)
   }
 
-  const importHit = async (i: number): Promise<void> => {
-    if (importing !== null) return
-    const h = hits?.[i]
-    if (!h) return
-    setImporting(i)
-    try {
-      const r = await window.api.translatorsImport({ csl: h.csl, category: 'inbox', origin: h.url })
-      if (r.ok && r.slug) setImportedSlugs((m) => ({ ...m, [i]: r.slug! }))
-      else showToast(r.error ?? '导入失败')
-    } catch (e) {
-      showToast(String(e).slice(0, 100))
-    } finally {
-      setImporting(null)
+  const filteredHits = useMemo(() => (hits ?? []).filter(hit =>
+    (!sourceFilter || hit.providers.includes(sourceFilter as AcademicSource)) && (!yearFilter || String(hit.year ?? '') === yearFilter)
+  ), [hits, sourceFilter, yearFilter])
+  const errorsByMessage = useMemo(() => {
+    const groups = new Map<string, string[]>()
+    for (const error of searchErrors) {
+      const sources = groups.get(error.message) ?? []
+      if (error.source !== 'policy') sources.push(SOURCE_NAMES[error.source as AcademicSource] ?? error.source)
+      groups.set(error.message, sources)
     }
+    return [...groups]
+  }, [searchErrors])
+
+  const collect = async (rows: AcademicHit[], project?: number): Promise<void> => {
+    if (!rows.length || importing) return
+    setImporting(true)
+    setCollectionStatus('正在保存 ' + rows.length + ' 篇题录…')
+    try {
+      const outcomes = await window.api.academicCollect(rows)
+      const ids = outcomes.flatMap(outcome => outcome.paperId ? [outcome.paperId] : [])
+      const errors = outcomes.filter(item => item.error)
+      setImported(value => ({ ...value, ...Object.fromEntries(outcomes.flatMap(outcome => outcome.paperId ? [[outcome.id, outcome.paperId]] : [])) }))
+      if (project && ids.length) {
+        try {
+          await window.api.projectPapersAdd(project, ids)
+        } catch (error) {
+          setCollectionStatus('文献已入库，加入项目失败：' + String(error).replace(/^Error:\\s*/, ''))
+          return
+        }
+      }
+      setSelected(value => new Set([...value].filter(id => !outcomes.some(item => item.id === id && item.paperId))))
+      setCollectionStatus((project ? '已加入项目 ' : '已入库 ') + ids.length + ' 篇' + (errors.length ? '，' + errors.length + ' 篇失败：' + errors[0].error : ''))
+    } catch (error) {
+      setCollectionStatus(String(error).replace(/^Error:\\s*/, ''))
+    } finally { setImporting(false) }
   }
+
+  const toggleSelected = (id: string): void => {
+    setSelected(value => {
+      const next = new Set(value)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  useEffect(() => {
+    if (!visible) return
+    void window.api.projectsList().then(setProjects).catch(() => setProjects([]))
+  }, [visible])
 
   const [snapshots,setSnapshots]=useState<import('../../shared/web').WebSnapshotInfo[]>([])
   const loadSnapshots=():void=>{void window.api.webSnapshots({limit:8}).then(setSnapshots).catch(()=>setSnapshots([]))}
   useEffect(()=>{if(visible)loadSnapshots()},[visible])
-  const openHit = (h: AggHit): void => {
+  const openHit = (h: AcademicHit): void => {
     const target = h.url || (h.doi ? `https://doi.org/${h.doi}` : '')
-    if (target) nav(target)
+    if (target) void nav(target)
     else showToast('该结果没有可打开的原文链接')
   }
 
@@ -311,8 +321,7 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
     localStorage.setItem(HINT_KEY, '1')
   }
 
-  const activeHost = mode === 'web' ? hostOf(pageUrl) : ''
-  const goHome = (): void => setMode('home')
+  const goHome = (): void => { navigation.current++; setMode('home') }
 
   return (
     <div className={`ws-host ${visible ? '' : 'ws-hidden'}`}>
@@ -354,51 +363,35 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
             {save.text}
           </button>
           <button className="ws-copy" title="复制当前链接到剪贴板，可在系统浏览器中粘贴打开" onClick={() => void copyLink()}>
-            {copied ? '✓ 已复制' : '在浏览器打开'}
+            {copied ? '✓ 已复制' : '复制链接'}
           </button>
-        </div>
-      )}
-
-      {mode === 'web' && (
-        <div className="ws-chips">
-          {ENGINES.map((s) => (
-            <button key={s.host} className={`ws-chip ${activeHost === s.host ? 'on' : ''}`} title={`${s.label} 检索`} onClick={() => nav(s.home)}>
-              {s.label}
-            </button>
-          ))}
         </div>
       )}
 
       {mode === 'home' && (
         <div className="ws-home">
-          <div className="ws-logo">
-            <BrandIcon className="brand-icon-lg ws-logo-mark" />
-            <span className="ws-logo-text">CSPAPER 学术搜索</span>
-          </div>
-          <div className="ws-search">
-            <input
-              className="ws-search-input"
-              value={q}
-              autoFocus
-              spellCheck={false}
-              placeholder="输入标题 / 关键词 / DOI，聚合检索多个学术源"
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') runAgg(q)
-              }}
-            />
-            <button className="ws-search-go" onClick={() => runAgg(q)}>
-              聚合检索
-            </button>
-          </div>
-          <div className="ws-engines">
-            <span className="ws-engines-label">站点直达：</span>
-            {ENGINES.map((s) => (
-              <button key={s.host} className="ws-chip" title={`在 ${s.label} 搜索「${q || '…'}」`} onClick={() => (q.trim() ? nav(s.search(q.trim())) : nav(s.home))}>
-                {s.label}
-              </button>
-            ))}
-          </div>
+          <div className="ws-discovery">
+            <header className="ws-search-head">
+              <div className="ws-logo">
+                <BrandIcon className="brand-icon-lg ws-logo-mark" />
+                <h1 className="ws-logo-text">学术检索</h1>
+              </div>
+              <form className="ws-search" onSubmit={event => { event.preventDefault(); runAgg(q) }}>
+                <input className="ws-search-input" aria-label="检索标题、关键词或 DOI" value={q}
+                  spellCheck={false} placeholder="输入标题、关键词或 DOI" onChange={event => setQ(event.target.value)} />
+                <button className="ws-search-go" type="submit" disabled={!q.trim() || !providers.length || importing}>聚合检索</button>
+              </form>
+              <fieldset className="ws-provider-list">
+                <legend>检索来源</legend>
+                {ACADEMIC_SOURCES.map(provider => <label key={provider}>
+                  <input type="checkbox" checked={providers.includes(provider)}
+                    onChange={() => setProviders(value => value.includes(provider) ? value.filter(item => item !== provider) : [...value, provider])} />
+                  {SOURCE_NAMES[provider]}
+                </label>)}
+              </fieldset>
+            </header>
+            <DockLayout group="discovery" className="ws-discovery-body" paired>
+              <div data-panel="results" data-label="检索结果" className="ws-discovery-content">
           {recent.length > 0 && hits === null && !searching && (
             <div className="ws-recent">
               <span className="ws-engines-label">最近：</span>
@@ -410,59 +403,75 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
             </div>
           )}
 
-          {searching && <div className="ws-searching">正在检索 Crossref / OpenAlex / Semantic Scholar / arXiv / PubMed …</div>}
-          {searchErr && <div className="ws-search-err">{searchErr}</div>}
+          {searching && <div className="ws-searching" role="status">正在检索已选来源…</div>}
+          {searchErr && <div className="ws-search-err" role="alert">{searchErr}</div>}
+          {searchErrors.length > 0 && <details className="ws-search-status" open={!hits?.length}>
+            <summary>{searchErrors[0].source === 'policy' ? '无法执行检索' : searchErrors.length + ' 个来源暂未返回结果'}</summary>
+            <ul>{errorsByMessage.map(([message, sources]) => <li key={message}>{message}{sources.length > 0 && <small>{sources.join(' · ')}</small>}</li>)}</ul>
+            <button className="ws-chip" type="button" disabled={importing || searching} onClick={() => runAgg(q)}>重试检索</button>
+          </details>}
+          {!searching && hits === null && !recent.length && snapshots.length === 0 && !searchErr && <div className="ws-search-empty">
+            <Icon.Search size={20} /><p>检索结果会显示在这里。也可以在右侧选择学术站点。</p>
+          </div>}
+          {hits && hits.length === 0 && !searchErrors.length && <p className="ws-searching">没有匹配的文献。可以调整关键词、检索来源，或直接打开学术站点。</p>}
 
           {hits && hits.length > 0 && (
-            <div className="ws-results">
+            <section className="ws-results" aria-label="检索结果">
               <div className="ws-results-head">
-                「{q}」· {hits.length} 条结果
-                <button className="ws-chip" onClick={() => runAgg(q)} title="重新检索">
-                  <Icon.Refresh size={13} />
-                </button>
+                <h2>{filteredHits.length} 条结果</h2>
+                <label>来源 <select aria-label="筛选结果来源" value={sourceFilter} onChange={event => setSourceFilter(event.target.value)}>
+                  <option value="">全部来源</option>
+                  {ACADEMIC_SOURCES.filter(provider => hits.some(hit => hit.providers.includes(provider))).map(provider => <option key={provider} value={provider}>{SOURCE_NAMES[provider]}</option>)}
+                </select></label>
+                <label>年份 <select aria-label="筛选结果年份" value={yearFilter} onChange={event => setYearFilter(event.target.value)}>
+                  <option value="">全部年份</option>
+                  {[...new Set(hits.flatMap(hit => hit.year ? [hit.year] : []))].sort((a, b) => b - a).map(year => <option key={year}>{year}</option>)}
+                </select></label>
+                <button className="ws-chip" disabled={importing} onClick={() => runAgg(q)} title="重新检索"><Icon.Refresh size={13} /></button>
               </div>
-              {hits.map((h, i) => (
-                <div key={i} className={`ws-result ${importedSlugs[i] ? 'done' : ''}`}>
+              <div className="ws-batch">
+                <label><input type="checkbox" disabled={!filteredHits.length || importing}
+                  checked={filteredHits.length > 0 && filteredHits.every(hit => selected.has(hit.id))}
+                  onChange={event => setSelected(value => {
+                    const next = new Set(value)
+                    for (const hit of filteredHits) { if (event.target.checked) next.add(hit.id); else next.delete(hit.id) }
+                    return next
+                  })} /> 选择当前结果</label>
+                <span>已选 {selected.size} 篇</span>
+                <button className="ws-chip" disabled={!selected.size || importing} onClick={() => void collect(hits.filter(hit => selected.has(hit.id)))}>批量入库</button>
+                <select value={projectId} aria-label="收藏目标项目" onChange={event => setProjectId(event.target.value)}>
+                  <option value="">{projects.length ? '选择项目' : '暂无项目'}</option>
+                  {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+                </select>
+                <button className="ws-chip" disabled={!selected.size || !projectId || importing}
+                  onClick={() => void collect(hits.filter(hit => selected.has(hit.id)), Number(projectId))}>收藏到项目</button>
+              </div>
+              {collectionStatus && <div className="ws-collection-status" role="status">{collectionStatus}</div>}
+              {!filteredHits.length && <p className="ws-searching">当前筛选条件下暂无结果</p>}
+              {filteredHits.map(hit => (
+                <article key={hit.id} className={'ws-result' + (imported[hit.id] ? ' done' : '')}>
+                  <input type="checkbox" aria-label={'选择 ' + hit.title} checked={selected.has(hit.id)} disabled={importing} onChange={() => toggleSelected(hit.id)} />
                   <div className="ws-result-main">
-                    <div className="ws-result-title" title={h.title} onClick={() => openHit(h)}>
-                      {h.title}
-                    </div>
-                    <div className="ws-result-meta">
-                      {[h.authors, h.venue, h.year].filter(Boolean).join(' · ') || '—'}
-                    </div>
-                    {h.abstract && <div className="ws-result-abs">{h.abstract.slice(0, 180)}{h.abstract.length > 180 ? '…' : ''}</div>}
+                    <button type="button" className="ws-result-title" title={hit.title} onClick={() => openHit(hit)}>{hit.title}</button>
+                    <div className="ws-result-meta">{[hit.authors, hit.venue, hit.year].filter(Boolean).join(' · ')}</div>
+                    {hit.snippet && <div className="ws-result-abs">{hit.snippet.slice(0, 220)}{hit.snippet.length > 220 ? '…' : ''}</div>}
+                    <div className="ws-result-sources">{hit.providers.map(provider => <span className="ws-src" key={provider}>{SOURCE_NAMES[provider]}</span>)}</div>
                   </div>
                   <div className="ws-result-side">
-                    <span className="ws-src">{h.source}</span>
-                    {importedSlugs[i] ? (
-                      <span className="ws-imported">✓ 已入库</span>
-                    ) : (
-                      <button className="ws-import" disabled={importing === i} onClick={() => void importHit(i)}>
-                        {importing === i ? '入库中…' : '导入'}
-                      </button>
-                    )}
-                    <button
-                      className="ws-open"
-                      title="把这条检索结果作为新对话上下文"
-                      onClick={() => {
-                        const target=h.url||(h.doi?`https://doi.org/${h.doi}`:'')
-                        const snippet=h.abstract||h.title
-                        dispatchWorkspaceAction({kind:'chat',paperIds:[],web:[{url:target,title:h.title,snippet,documentVersion:webVersion(target,h.title,snippet)}],prompt:`请评估这篇检索结果与当前研究问题的相关性、证据强度和可引用性：${h.title}`,fresh:true})
-                      }}
-                    >
-                      问
-                    </button>
-                    <button className="ws-open" title="以阅读版式读取网页正文（可划词提问）" onClick={() => dispatchWorkspaceAction({kind:'web',url:h.url||(h.doi?`https://doi.org/${h.doi}`:'')})}>
-                      读
-                    </button>
-                    <button className="ws-open" title="在内置浏览器打开原文/详情页" onClick={() => openHit(h)}>
-                      原文
-                    </button>
+                    {imported[hit.id] ? <span className="ws-imported">已入库</span> :
+                      <button className="ws-import" disabled={importing} onClick={() => void collect([hit])}>保存题录</button>}
+                    <button className="ws-open" title="把这条检索结果作为新对话上下文" onClick={() => {
+                      const target = hit.url || (hit.doi ? 'https://doi.org/' + hit.doi : '')
+                      if (!target) return
+                      const snippet = hit.snippet || hit.title
+                      dispatchWorkspaceAction({ kind: 'chat', paperIds: [], web: [{ url: target, title: hit.title, snippet, documentVersion: webVersion(target, hit.title, snippet) }],
+                        prompt: '请评估这篇检索结果的相关性和可引用性：' + hit.title, fresh: true })
+                    }}>问答</button>
+                    <button className="ws-open" title="在内置浏览器打开原文或详情页" onClick={() => openHit(hit)}>原文</button>
                   </div>
-                </div>
+                </article>
               ))}
-              <div className="ws-results-foot">入库后进入「未分类」，可在库内移动；也可点「原文」到源页面查看全文。</div>
-            </div>
+            </section>
           )}
           {snapshots.length>0&&<div className="ws-snapshots">
             <div className="ws-results-head">最近读取的网页 · {snapshots.length}<button className="ws-chip" title="刷新快照列表" onClick={()=>void loadSnapshots()}><Icon.Refresh size={13}/></button></div>
@@ -471,15 +480,19 @@ export default function WebSearchView({ visible }: { visible: boolean }): JSX.El
               <span className="ws-snapshot-meta">{new URL(snapshot.finalUrl||snapshot.url).hostname} · {snapshot.fetchedAt.slice(0,10)}</span>
             </div>)}
           </div>}
+              </div>
+              <div data-panel="platforms" data-label="学术站点"><AcademicSiteCards query={q} onOpen={value => void nav(value)} /></div>
+            </DockLayout>
+          </div>
         </div>
       )}
 
       <div className={`ws-stage ${mode === 'web' ? '' : 'ws-hidden'}`}>
-        <webview ref={webRef} src="about:blank" partition="persist:cspaper-web" className="ws-frame" />
+        <webview key={browserTarget.partition} ref={webRef} src={browserTarget.url} partition={browserTarget.partition} className="ws-frame" />
         {loading && <div className="ws-progress" />}
-        {toast && <div className="ws-toast">{toast}</div>}
       </div>
 
+      {toast && <div className="ws-toast" role="status">{toast}</div>}
       {hintOn && mode === 'web' && (
         <div className="ws-hint">
           <span className="ws-hint-text">

@@ -39,7 +39,7 @@ import { registerLibraryTools } from '../src/main/tools/library'
 import { registerMcpToolList } from '../src/main/tools/mcp'
 import { appliedMigrations } from '../src/main/migrations'
 import { createSchedule, removeSchedule, runHeadlessWithRuntime } from '../src/main/automation'
-import { beginOperation, recoverOperations, runFileOperation } from '../src/main/operations/journal'
+import { beginOperation, recoverOperations, runFileOperation, recoverNote, listRecoveryItems } from '../src/main/operations/journal'
 import { statsOverview } from '../src/main/stats'
 import { testChatEvents } from '../tests/main/chat-events.test'
 import { testChatRuntime } from '../tests/main/chat-runtime.test'
@@ -47,6 +47,9 @@ import { testConversationStore } from '../tests/renderer/conversation-store.test
 import { testToolExecutor } from '../tests/main/tool-executor.test'
 import { testLibraryScan } from '../tests/main/library-scan.test'
 import { testMigrations } from '../tests/main/migrations.test'
+import { testComparisons } from '../tests/main/comparison.test'
+import { testMobileTransfer } from '../tests/main/mobile-transfer.test'
+import { testZoteroExchange } from '../tests/main/zotero-exchange.test'
 import { testModelBinding } from '../tests/main/model-binding.test'
 import { testModelProvider } from '../tests/main/model-provider.test'
 import { testV023 } from '../tests/main/v023.test'
@@ -75,6 +78,8 @@ function fixture(slug:string,cat='inbox',title=slug):{pdf:string;md:string;id:nu
   return {pdf,md,id}
 }
 
+// Record imports use temporary offscreen windows. Closing one must not end the test process.
+app.on('window-all-closed',()=>{})
 app.whenReady().then(async()=>{
   store.initDb()
   store.saveSettings({libraryPath:library,setupDone:true,embedProvider:'ollama',ollamaUrl:'http://127.0.0.1:9'})
@@ -303,7 +308,7 @@ app.whenReady().then(async()=>{
       if(url.pathname.endsWith('/collections'))return new Response('[]',{headers:{'Last-Modified-Version':'3'}})
       if(url.searchParams.get('itemType')==='-attachment')return new Response('[]',{headers:{'Content-Type':'application/json','Last-Modified-Version':'3'}})
       if(url.searchParams.get('itemType')==='attachment')return new Response(JSON.stringify([{key:'FILEKEY1',version:3,data:{itemType:'attachment',parentItem:'PDFKEY1',contentType:'application/pdf',linkMode:'imported_file',filename:'remote.pdf'}}]),{headers:{'Content-Type':'application/json','Last-Modified-Version':'3'}})
-      if(url.searchParams.get('itemKeys'))return new Response(JSON.stringify([{key:'PDFKEY1',version:1,data:{itemType:'journalArticle',title:'Remote record upgraded',date:'2026',creators:[],collections:[]}}]),{headers:{'Content-Type':'application/json','Last-Modified-Version':'3'}})
+      if(url.searchParams.get('itemKey')==='PDFKEY1')return new Response(JSON.stringify([{key:'PDFKEY1',version:1,data:{itemType:'journalArticle',title:'Remote record upgraded',date:'2026',creators:[],collections:[]}}]),{headers:{'Content-Type':'application/json','Last-Modified-Version':'3'}})
       if(url.pathname.endsWith('/children'))return new Response(JSON.stringify([{key:'FILEKEY1',data:{itemType:'attachment',contentType:'application/pdf',linkMode:'imported_file',filename:'remote.pdf'}}]),{headers:{'Last-Modified-Version':'3'}})
       if(url.pathname.endsWith('/file'))return new Response(new Uint8Array(remotePdf),{headers:{'Content-Type':'application/pdf','Last-Modified-Version':'3'}})
       throw new Error('unexpected Zotero URL '+url.toString())
@@ -343,9 +348,9 @@ app.whenReady().then(async()=>{
     await scan;assert.equal(responsive,true)
   })
   await test('tracked migrations apply exactly once across repeated initialization',()=>{
-    assert.deepEqual(appliedMigrations(db).map(m=>m.version),[1,2,3,4,5,6,7,8,9,10,11,12,13])
+    assert.deepEqual(appliedMigrations(db).map(m=>m.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17])
     store.initDb()
-    assert.deepEqual(appliedMigrations(db).map(m=>m.version),[1,2,3,4,5,6,7,8,9,10,11,12,13])
+    assert.deepEqual(appliedMigrations(db).map(m=>m.version),[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17])
     for(const table of ['workspaces','conversations','chat_messages','chat_runs','chat_run_events','chat_tool_calls','chat_sources','chat_artifacts','operation_journal','research_projects','research_tasks','web_snapshots','agent_schedule_runs'])
       assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table),table)
   })
@@ -383,7 +388,7 @@ app.whenReady().then(async()=>{
   })
   await test('research projects and tasks persist, isolate workspaces and cascade on delete',()=>{
     const repo=new ChatRepository(db),projects=new ResearchProjects(db)
-    const a=repo.ensureWorkspace(path.join(root,'projects-a')),b=repo.ensureWorkspace(path.join(root,'projects-b'))
+    const a=repo.ensureWorkspace(library),b=repo.ensureWorkspace(path.join(root,'projects-b'))
     const conversation=repo.createConversation({workspaceId:a.id,title:'项目会话'})
     const project=projects.saveProject(a.id,{name:'睡眠与认知',description:'综述准备',color:'#1558c0',status:'active',dueDate:'2028-03-31'})
     assert.ok(project.id>0);assert.deepEqual(project.taskCounts,{todo:0,doing:0,done:0})
@@ -409,7 +414,7 @@ app.whenReady().then(async()=>{
     assert.ok(db.prepare('SELECT 1 FROM conversations WHERE id=?').get(conversation.id))
   })
   await test('persistent conversations isolate workspaces and survive repository reload',()=>{
-    const repo=new ChatRepository(db),workspace=repo.ensureWorkspace(library,'Regression Library')
+    const repo=new ChatRepository(db),workspace=repo.ensureWorkspace(path.join(root,'conversation-isolation'),'Regression Library')
     const other=repo.ensureWorkspace(path.join(root,'other-library'),'Other Library')
     const conversation=repo.createConversation({workspaceId:workspace.id,title:'睡眠研究',mode:'act',entry:'reader'})
     const modelBinding={bindingId:'binding-main',profileId:'profile-main',provider:'agnes',model:'agnes-3.0-flash',capabilities:['text','streaming','tool_calling'],reasoning:'default' as const}
@@ -860,10 +865,36 @@ app.whenReady().then(async()=>{
     assert.equal(after?.state,'needs_review');assert.equal(before?.state,'rolled_back')
     assert.equal(recoverOperations(db).length,0)
   })
+  await test('interrupted notes can be recovered per paper without replacing a later manual edit',()=>{
+    const paper=db.prepare('SELECT id,library_root,path FROM active_papers LIMIT 1').get() as {id:number;library_root:string;path:string}
+    const repo=new ChatRepository(db),workspace=repo.ensureWorkspace(paper.library_root)
+    const foreign=repo.ensureWorkspace(path.join(root,'other-recovery-library'))
+    const file=path.join(path.dirname(paper.path),'interrupted-note.md')
+    const after=['## 我的笔记','<!-- cspaper:notes:start -->','草稿','<!-- cspaper:notes:end -->',''].join('\n')
+    fs.writeFileSync(file,'初始笔记')
+    const target='paper:'+paper.id
+    beginOperation(db,{id:'recovery-note-1',kind:'note.save',target,edits:[{path:file,content:after}]})
+    recoverOperations(db)
+    assert.equal(listRecoveryItems(db,foreign.id).some(item=>item.id==='recovery-note-1'),false)
+    assert.throws(()=>recoverNote(db,foreign.id,'recovery-note-1'))
+    assert.equal(recoverNote(db,workspace.id,'recovery-note-1'),'已恢复原笔记')
+    assert.equal(fs.readFileSync(file,'utf8'),after)
+    beginOperation(db,{id:'recovery-note-2',kind:'note.append',target,edits:[{path:file,content:after.replace('草稿','补充记录')}]})
+    fs.writeFileSync(file,'人工改写')
+    recoverOperations(db)
+    assert.match(recoverNote(db,workspace.id,'recovery-note-2'),/独立笔记/)
+    assert.equal(fs.readFileSync(file,'utf8'),'人工改写')
+    assert.ok(db.prepare('SELECT 1 FROM standalone_notes WHERE library_root=? AND body_md=?').get(paper.library_root,'补充记录'))
+    assert.throws(()=>recoverNote(db,workspace.id,'recovery-note-2'))
+    fs.unlinkSync(file)
+  })
   await testModelBinding(test)
   await testModelProvider(test)
   await testChatEvents(test,db,root)
   await testMigrations(test)
+  await testComparisons(test,db,root)
+  await testMobileTransfer(test,root)
+  await testZoteroExchange(test,root)
   await testChatRuntime(test,db,root)
   await testV023(test,db,root,library)
   await testConversationStore(test)

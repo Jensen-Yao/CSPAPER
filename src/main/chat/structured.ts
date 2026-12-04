@@ -70,14 +70,15 @@ export function parseStructured<T>(raw:string,schema:z.ZodType<T>,options:{label
   const stripped=stripThink(raw),candidate=extractJsonCandidate(stripped)
   const parsed=schema.safeParse(candidate?parseLoose(candidate):undefined)
   const shape=(schema as unknown as {shape?:Record<string,z.ZodTypeAny>}).shape??{}
-  const keys=Object.keys(shape)
-  const partial:Record<string,string>={}
   const loose=candidate?parseLoose(candidate):undefined
+  const knownKeys=Object.keys(shape)
+  const keys=knownKeys.length ? knownKeys : parsed.success && parsed.data && typeof parsed.data==='object' ? Object.keys(parsed.data) : []
+  const partial:Record<string,string>={}
   for(const key of keys) {
     const value=(loose as Record<string,unknown>|undefined)?.[key]
     if(typeof value==='string')partial[key]=value.trim()
     else if(Array.isArray(value))partial[key]=JSON.stringify(value)
-    else if(value!==null&&value!==undefined)partial[key]=String(value)
+    else if(value!==null&&value!==undefined)partial[key]=typeof value==='object'?JSON.stringify(value):String(value)
   }
   // Field-level fallback: labelled lines in prose ("研究问题：…").
   for(const key of keys) {
@@ -116,7 +117,7 @@ export async function generateStructured<T>(options:GenerateStructuredOptions<T>
   second.attempts=2
   if(second.ok&&second.complete>=minimum)return second
   // Keep whichever attempt carries more usable fields.
-  const best=second.complete>result.complete?second:result
+  const best=second.ok!==result.ok ? (second.ok?second:result) : second.complete>result.complete?second:result
   best.attempts=2
   return best
 }

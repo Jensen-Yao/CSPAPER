@@ -1,8 +1,11 @@
+import { DockLayout } from './DockLayout'
+import { openWorkspaceArtifact } from './workspace-actions'
 // Work › 项目与任务（v0.22）：项目列表 + 任务看板（待办 / 进行中 / 已完成）。
 // 任务支持拖拽换列、就地完成、编辑、删除、关联文献与「交给 Work」起草 AI 任务。
 import { useEffect, useMemo, useState } from 'react'
 import type { Paper } from './types'
 import { taskInputOf, type ResearchProject, type ResearchTask, type ProjectInput, type TaskInput } from '../../shared/projects'
+import { BRAND_BLUE } from '../../shared/theme'
 import { useDialog } from './Dialog'
 import FormDialog from './FormDialog'
 import { notifyTasksChanged } from './workspace-actions'
@@ -15,19 +18,20 @@ const COLUMNS: Array<{ status: ResearchTask['status']; label: string }> = [
   { status: 'doing', label: '进行中' },
   { status: 'done', label: '已完成' }
 ]
-const EMPTY_PROJECT: ProjectInput = { name: '', description: '', color: '#9e3b2f', status: 'active', dueDate: null }
+const EMPTY_PROJECT: ProjectInput = { name: '', description: '', color: BRAND_BLUE, status: 'active', dueDate: null }
 const EMPTY_TASK: Omit<TaskInput, 'projectId'> = { title: '', notes: '', status: 'todo', priority: 'medium', dueDate: null, paperId: null, conversationId: null }
 
 const dayText = (date: Date): string => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
 interface Props {
   papers: Paper[]
+  onSelectProject?:(id:number)=>void
   focusProjectId?: number | null
   onOpenPaper: (paper: Paper) => void
   onDraftTask: (task: ResearchTask) => void
 }
 
-export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDraftTask }: Props): JSX.Element {
+export default function ProjectsPane({ papers, focusProjectId, onSelectProject, onOpenPaper, onDraftTask }: Props): JSX.Element {
   const dlg = useDialog()
   const today = dayText(new Date())
   const [projects, setProjects] = useState<ResearchProject[]>([])
@@ -35,6 +39,16 @@ export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDr
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [projectForm, setProjectForm] = useState<{ id: number | null } & Partial<ProjectInput> | null>(null)
   const [taskForm, setTaskForm] = useState<{ id: number | null } & Partial<TaskInput> | null>(null)
+  const [related, setRelated] = useState<number[]>([])
+  const [artifacts, setArtifacts] = useState<import('../../shared/tools').ArtifactRef[]>([])
+  useEffect(() => {
+    let active = true
+    setRelated([]); setArtifacts([])
+    if (selectedId) void Promise.all([window.api.projectPapersList(selectedId),window.api.projectArtifacts(selectedId)]).then(([ids,rows])=>{
+      if (active) { setRelated(ids); setArtifacts(rows) }
+    }).catch(e=>{if(active)setError(String(e))})
+    return () => { active = false }
+  }, [selectedId, tasks])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [dragId, setDragId] = useState<number | null>(null)
@@ -118,8 +132,8 @@ export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDr
 
     {error && <div className="rh-error" role="alert"><Icon.Warning size={14} /><span>{error}</span><button className="rh-mini" onClick={() => setError('')}>关闭</button></div>}
 
-    <div className="projects-layout">
-      <aside className="projects-list" aria-label="项目列表">
+    <DockLayout group="project-board" className="projects-layout" paired>
+      <aside data-panel="projects" className="projects-list" aria-label="项目列表">
         {projects.length === 0 && <div className="projects-empty"><b>还没有项目</b><span>创建一个项目，把任务、文献和成果放在一起。</span><button className="rh-btn" onClick={() => setProjectForm({ id: null, ...EMPTY_PROJECT })}><Icon.Plus size={14} /> 新建项目</button></div>}
         {projects.map(project => {
           const open = project.taskCounts.todo + project.taskCounts.doing
@@ -135,7 +149,7 @@ export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDr
         })}
       </aside>
 
-      <section className="project-board" aria-label="任务看板">
+      <section data-panel="tasks" className="project-board" aria-label="任务看板">
         {selected ? <>
           <header className="project-board-head">
             <div className="project-board-title">
@@ -153,6 +167,10 @@ export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDr
               <button className="wb-mini danger" onClick={() => void removeProject(selected)}>删除</button>
             </div>
           </header>
+          {(related.length>0 || artifacts.length>0) && <section className="project-materials" aria-label="项目资料">
+            {related.length>0 && <details><summary>关联文献 · {related.length}</summary>{papers.filter(p=>related.includes(p.id)).map(p=><button className="wb-mini" key={p.id} onClick={()=>onOpenPaper(p)}>{p.title}</button>)}</details>}
+            {artifacts.length>0 && <details open><summary>研究产物 · {artifacts.length}</summary>{artifacts.map(a=><button className="wb-mini" key={a.id} onClick={()=>openWorkspaceArtifact(a)}>{a.title}</button>)}</details>}
+          </section>}
           <div className="task-columns">
             {COLUMNS.map(column => <section
               key={column.status}
@@ -197,7 +215,7 @@ export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDr
           </div>
         </> : <div className="projects-empty board-empty"><b>选择一个项目</b><span>从左侧选择项目，或创建新项目开始。</span></div>}
       </section>
-    </div>
+    </DockLayout>
 
     {projectForm && <FormDialog title={projectForm.id ? '编辑项目' : '新建项目'} saveLabel="保存项目" saving={saving} disabled={!projectForm.name?.trim()} error={error} onClose={() => setProjectForm(null)} onSave={() => void saveProject()}>
       <input className="quick-capture-title" placeholder="项目名称" value={projectForm.name ?? ''} maxLength={120} autoFocus onChange={event => setProjectForm({ ...projectForm, name: event.target.value })} />
@@ -205,7 +223,7 @@ export default function ProjectsPane({ papers, focusProjectId, onOpenPaper, onDr
       <div className="project-form-row">
         <label>状态<select value={projectForm.status ?? 'active'} onChange={event => setProjectForm({ ...projectForm, status: event.target.value as ProjectInput['status'] })}><option value="active">进行中</option><option value="paused">已暂停</option><option value="done">已完成</option></select></label>
         <label>截止日期<input type="date" value={projectForm.dueDate ?? ''} onChange={event => setProjectForm({ ...projectForm, dueDate: event.target.value || null })} /></label>
-        <label>颜色<input type="color" value={projectForm.color ?? '#9e3b2f'} onChange={event => setProjectForm({ ...projectForm, color: event.target.value })} /></label>
+        <label>颜色<input type="color" value={projectForm.color ?? BRAND_BLUE} onChange={event => setProjectForm({ ...projectForm, color: event.target.value })} /></label>
       </div>
     </FormDialog>}
 

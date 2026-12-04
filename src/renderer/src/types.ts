@@ -1,4 +1,7 @@
 import type { ChatApi } from '../../shared/chat-api'
+import type { EvidencePdf } from '../../shared/sources'
+import type { CompareTable, ComparisonConfig, ComparisonSelection } from '../../shared/comparison'
+import { BRAND_BLUE, type Theme } from '../../shared/theme'
 
 export interface Paper {
   id: number
@@ -32,7 +35,7 @@ export interface Paper {
 
 // 阅读状态五态（W2，对标 Reading List）
 export const STATUS_META: Record<string, { label: string; icon: string; color: string }> = {
-  todo: { label: '稍后读', icon: '🕓', color: '#9e3b2f' },
+  todo: { label: '稍后读', icon: '🕓', color: BRAND_BLUE },
   unread: { label: '待读', icon: '-new', color: '#98a2ab' },
   reading: { label: '在读', icon: '📖', color: '#6b7fa3' },
   read: { label: '已读', icon: '✅', color: '#7a9e7e' },
@@ -47,6 +50,7 @@ export type { ModelCaps, ProviderProfile } from '../../shared/settings-models'
 
 export interface Settings {
   libraryPath: string
+  apiFormat?:import('../../shared/settings-models').ApiFormat
   apiBase: string
   apiKey: string
   model: string
@@ -57,7 +61,7 @@ export interface Settings {
   ollamaUrl: string
   ollamaEmbedModel: string
   translateTarget: string
-  theme: 'system' | 'light' | 'dark'
+  theme: Theme
   setupDone?: boolean
   profiles?: ProviderProfile[]
   modelBindingId?: string
@@ -154,6 +158,9 @@ export interface ImportPreviewItem {
 // Zotero 库条目预览（导入弹窗队列行）
 export interface ZoteroPaper {
   key: string
+  scope?: string
+  doi?: string
+  annotations?: Array<{key:string;page:number|null;text:string;comment:string}>
   itemType: string
   title: string
   authors: string
@@ -171,6 +178,7 @@ export interface ZoteroPreviewResult {
 
 export interface ZoteroOutcome {
   key: string
+  scope?: string
   title: string
   ok: boolean
   category?: string
@@ -275,33 +283,19 @@ export interface MobilePackResult {
   papers: number
   highlights: number
   bytes: number
+  omitted: number
 }
 
 export interface MobileMergeResult {
   mergedHighlights: number
+  removedHighlights: number
   mergedStatus: number
   mergedSummaries: number
+  mergedNotes: number
+  mergedProgress: number
+  readSeconds: number
   skipped: number
-}
-
-// AI 对比表格
-export interface CompareCell {
-  t: string
-  p: number | null
-}
-
-export interface CompareData {
-  paperIds: number[]
-  dimensions: string[]
-  fields?: string[]
-  cells: Record<string, Record<string, CompareCell[]>>
-}
-
-export interface CompareTable {
-  id: number
-  title: string
-  data: CompareData
-  created_at: string
+  conflicts: string[]
 }
 
 // 卡片详情栏（信息 / 摘要 / 笔记 / 附件）
@@ -334,6 +328,7 @@ export interface PaperDetail {
   files: string[]
   notesCount: number
   myNotes: string
+  zoteroLibrary?: 'personal'|'group'|null
   doi?: string | null
   volume?: string | null
   issue?: string | null
@@ -353,6 +348,7 @@ export interface DeepHit {
 }
 
 export interface SourceRef {
+  paperId?:number
   n: number
   slug: string
   title: string
@@ -393,6 +389,7 @@ declare global {
       listPapers: () => Promise<Paper[]>
       listCategories: () => Promise<string[]>
       setStatus: (id: number, status: string) => Promise<void>
+      readEvidencePdf: (id:number,stamp:string)=>Promise<EvidencePdf>
       readPdf: (p: string) => Promise<ArrayBuffer>
       indexStatus: () => Promise<{ papers: number; indexed: number; chunks: number; recordOnly: number; fulltext: number; running: boolean }>
       rebuildIndex: () => Promise<boolean>
@@ -400,12 +397,14 @@ declare global {
       pathForFile: (file: File) => string
       pickImport: () => Promise<string[]>
       importPapers: (items: Array<{ path: string; category?: string }>) => Promise<{ outcomes: ImportOutcome[]; scan: { added: number; updated: number; total: number } }>
-      loadSamples: () => Promise<{ outcomes: ImportOutcome[]; scan: { added: number; updated: number; total: number } }>
+      loadSamples: (slug?:string) => Promise<{ outcomes: ImportOutcome[]; scan: { added: number; updated: number; total: number } }>
       previewImport: (paths: string[]) => Promise<ImportPreviewItem[]>
       zoteroDetect: () => Promise<{ dataDir: string | null; candidates: string[] }>
       zoteroPickDir: () => Promise<string | null>
       zoteroPreview: (dataDir?: string) => Promise<ZoteroPreviewResult>
-      zoteroImport: (items: Array<{ key: string; category?: string }>) => Promise<ZoteroOutcome[]>
+      zoteroImport: (items: Array<{ key: string; category?: string; scope?: string }>) => Promise<ZoteroOutcome[]>
+      zoteroOpenItem: (id:number) => Promise<void>
+      zoteroExportRis: (ids?: number[]) => Promise<{papers:number}|null>
       zoteroRepairPreview: (dataDir?: string) => Promise<ZoteroRepairPreview>
       zoteroRepairApply: (dataDir?: string, paperIds?: number[]) => Promise<ZoteroRepairApplyResult>
       onZoteroProgress: (cb: (p: { done: number; total: number; current: string }) => void) => () => void
@@ -418,20 +417,24 @@ declare global {
       recordsImport: (entries: RecordEntry[], category: string) => Promise<RecordOutcome[]>
       onRecordsProgress: (cb: (p: { done: number; total: number; current: string }) => void) => () => void
       onRecordsFile: (cb: (o: RecordOutcome) => void) => () => void
-      exportMobilePack: () => Promise<MobilePackResult | null>
+      exportMobilePack: (category?: string) => Promise<MobilePackResult | null>
       mergeMobileNotes: () => Promise<MobileMergeResult | null>
       onMobileProgress: (cb: (p: { done: number; total: number; current: string }) => void) => () => void
       onAppNotice: (cb: (p: { title: string; detail: string }) => void) => () => void
       deepSearch: (q: string) => Promise<DeepHit[]>
       summarizePaper: (id: number) => Promise<string>
       compareList: () => Promise<CompareTable[]>
-      compareCreate: (title?: string) => Promise<CompareTable>
-      compareDelete: (id: number) => Promise<boolean>
-      compareSave: (id: number, data: CompareData) => Promise<CompareData>
-      compareGenerate: (paperId: number, dimensions: string[]) => Promise<Record<string, CompareCell[]>>
-      comparisonCreate: (paperIds: number[], dimensions?: string[]) => Promise<CompareTable>
-      comparisonUpdate: (id: number, paperIds: number[], dimensions: string[], generateIds?: number[]) => Promise<CompareTable>
-      compareExport: (id: number, format: 'md' | 'csv') => Promise<void>
+      compareGet: (id: number) => Promise<CompareTable | null>
+      compareCreate: (title?: string,paperIds?:number[]) => Promise<CompareTable>
+      compareClaim: (id: number) => Promise<CompareTable>
+      compareDelete: (id: number, revision: number) => Promise<boolean>
+      compareConfigure: (id: number, revision: number, data: ComparisonConfig) => Promise<CompareTable>
+      compareEditCell: (id: number, revision: number, paperId: number, columnId: string, input: {text?: string;locked: boolean}) => Promise<CompareTable>
+      compareGenerate: (id: number, selection: ComparisonSelection) => Promise<CompareTable>
+      compareAnalyze: (id: number) => Promise<CompareTable>
+      compareCancel: (id: number) => Promise<boolean>
+      onCompareChanged: (handler: (table: CompareTable) => void) => () => void
+      compareExport: (id: number, format: 'md' | 'csv') => Promise<{path:string} | null>
       paperDetail: (id: number) => Promise<PaperDetail | null>
       paperExtractGet: (id: number) => Promise<PaperExtract | null>
       paperExtractRun: (id: number) => Promise<{ summary: string; extract: PaperExtract | null }>
@@ -454,10 +457,10 @@ declare global {
       collectionsForPaper: (paperId: number) => Promise<number[]>
       papersDuplicates: () => Promise<Array<Array<{ id: number; title: string; year: number | null; added_at: string; doi: string | null }>>>
       papersMerge: (keepId: number, dropIds: number[]) => Promise<boolean>
-      zoteroPushHighlights: (paperId: number) => Promise<{ pushed: number; itemKey: string | null }>
+      zoteroPushHighlights: (paperId:number) => Promise<{status:'created'|'updated'|'unchanged'|'conflict'|'no_content';pushed:number;itemKey:string;noteKey?:string;message:string}>
       enrichMeta: (limit?: number) => Promise<{ updated: number; checked: number }>
-      fetchModels: (apiBase: string, apiKey: string) => Promise<string[]>
-      standaloneNotesList: () => Promise<Array<{ id: number; title: string; updated_at: string }>>
+      fetchModels: (apiBase: string, apiKey: string,apiFormat?:import('../../shared/settings-models').ApiFormat) => Promise<string[]>
+      standaloneNotesList: () => Promise<Array<{ id: number; title: string; body_md:string; updated_at: string }>>
       standaloneNotesGet: (id: number) => Promise<{ id: number; title: string; body_md: string }>
       standaloneNotesSave: (id: number | null, title: string, body: string) => Promise<number>
       standaloneNotesRemove: (id: number) => Promise<boolean>
@@ -467,7 +470,7 @@ declare global {
       relatedRefresh: (id: number) => Promise<{ auto: number; rows: Array<{ id: number; title: string; kind: 'manual' | 'auto' }> }>
       myNotesGet: (id: number) => Promise<string>
       myNotesSave: (id: number, text: string) => Promise<boolean>
-      graphData: (category?: string) => Promise<{ nodes: Array<{ id: number; title: string; category: string; year: number | null; degree: number }>; edges: Array<{ a: number; b: number; w: number }> }>
+      graphData: (category?: string) => Promise<{ nodes: Array<{ id: number; title: string; category: string; year: number | null; degree: number }>; edges: Array<{ a: number; b: number; w: number }>; total: number }>
       appStatus: () => Promise<{ bridge: { running: boolean; port: number; version: string }; papers: number; categories: number; version: string; dataDir: string }>
       dataOpen: () => Promise<boolean | string>
       dataChangeDir: () => Promise<string | null>
@@ -495,7 +498,7 @@ declare global {
       onPapersChanged: (cb: () => void) => () => void
       onImportRequest: (cb: () => void) => () => void
       onImportFile: (cb: (o: ImportOutcome) => void) => () => void
-      testLLM: (over?: { apiBase?: string; apiKey?: string; model?: string; provider?: string }) => Promise<{ ok: boolean; model?: string; latencyMs?: number; balance?: { amount: string; currency: string } | null; quota?: string; error?: string }>
+      testLLM: (over?: { apiFormat?:import('../../shared/settings-models').ApiFormat; apiBase?: string; apiKey?: string; model?: string; provider?: string }) => Promise<{ ok: boolean; model?: string; latencyMs?: number; balance?: { amount: string; currency: string } | null; quota?: string; error?: string }>
       testEmbed: () => Promise<{ ok: boolean; dim?: number; error?: string }>
       chat: ChatApi
       onIndexProgress: (cb: (p: { done: number; total: number; phase: string; current?: string }) => void) => () => void
@@ -520,6 +523,9 @@ declare global {
       translatorsTranslate: (url: string) => Promise<{ ok: boolean; translator?: string; csl?: Record<string, unknown>; pdfPath?: string; error?: string }>
       translatorsSearch: (q: string) => Promise<Array<Record<string, unknown> & { translator?: string }>>
       webSearch: (input: { query: string; limit?: number; general?: boolean; academic?: boolean }) => Promise<import('../../shared/web').WebSearchResult>
+      academicSearch: (input: { query: string; providers: import('../../shared/web').AcademicSource[] }) => Promise<import('../../shared/web').AcademicSearchResult>
+      academicCollect: (items: import('../../shared/web').AcademicCollectRecord[]) => Promise<import('../../shared/web').AcademicCollectOutcome[]>
+      webSiteSession: (input: { siteId: string; action: 'open' | 'status' | 'import' | 'verify' | 'clear' }) => Promise<import('../../shared/academic-sites').SiteSessionStatus>
       webFetch: (input: { url: string; forceRefresh?: boolean }) => Promise<import('../../shared/web').WebPageInfo>
       webImportHtml: (input: { url: string; html: string }) => Promise<{ ok: boolean; matched?: boolean; translator?: string; title?: string; error?: string }>
       webSnapshots: (input: { query?: string; limit?: number }) => Promise<import('../../shared/web').WebSnapshotInfo[]>
@@ -566,7 +572,7 @@ declare global {
       zoteroApiStatus: () => Promise<{ configured: boolean; lastSyncVersion: number | null; lastSyncAt: string | null }>
       zoteroApiVerify: (userId: string, apiKey: string) => Promise<{ ok: boolean; error?: string; items?: number }>
       zoteroApiSync: (mode: 'full' | 'incremental') => Promise<{ ok: boolean }>
-      onZoteroSyncDone: (cb: (p: { ok: boolean; imported?: number; skipped?: number; failed?: number; fetched?: number; error?: string; errors?: string[] }) => void) => () => void
+      onZoteroSyncDone: (cb: (p: { ok: boolean; imported?: number; skipped?: number; failed?: number; fetched?: number; preserved?: number; error?: string; errors?: string[] }) => void) => () => void
       agentMcpStatus: () => Promise<{ results: Array<{ server: string; ok: boolean; tools: number; error?: string }>; tools: Array<{ fullName: string; server: string; description: string }>; configPath: string }>
       agentMcpOpenConfig: () => Promise<boolean>
       agentMcpServers: () => Promise<Array<{ name: string; def: { command: string; args?: string[]; env?: Record<string, string> } }>>
@@ -596,11 +602,20 @@ declare global {
       projectsSave: (input: import('../../shared/projects').ProjectInput, id?: number) => Promise<import('../../shared/projects').ResearchProject>
       projectsRemove: (id: number) => Promise<boolean>
       tasksList: (projectId?: number) => Promise<import('../../shared/projects').ResearchTask[]>
+      projectPapersAdd: (id:number, ids:number[]) => Promise<void>
+      projectPapersList: (id:number) => Promise<number[]>
+      projectArtifacts: (id:number) => Promise<import('../../shared/tools').ArtifactRef[]>
+      recoveryItems:()=>Promise<Array<{id:string;title:string;kind:string;state:string;note:boolean;error:string|null}>>
+      recoverNote:(id:string)=>Promise<string>
+      showRecoveryBackup:(id:string)=>Promise<string>
+      workRuns: () => Promise<Array<{id:string;title:string;status:string}>>
       tasksSave: (input: import('../../shared/projects').TaskInput, id?: number) => Promise<import('../../shared/projects').ResearchTask>
       tasksRemove: (id: number) => Promise<boolean>
       onAgentEvent: (cb: (p: { taskId: string; event: { t: number; kind: string; tool?: string; text?: string; ok?: boolean; ms?: number; sid?: number; stream?: boolean; artifact?: { kind: string; title: string; paperId?: number; tableId?: number; slug?: string } }; replace?: boolean }) => void) => () => void
       // ---------- 知识体系 + 统计扩展（v0.7） ----------
       graphKeywords: (category?: string) => Promise<{ nodes: Array<{ id: string; n: number; papers: number[] }>; edges: Array<{ a: string; b: string; w: number }> }>
+      graphCitations: (input: { paperId: number; scan?: boolean; online?: boolean }) => Promise<import('../../shared/citation-graph').CitationGraphResult>
+      graphCancel: () => Promise<void>
       graphAuthors: (category?: string) => Promise<{ nodes: Array<{ id: string; n: number }>; edges: Array<{ a: string; b: string; w: number }> }>
       graphTopics: (category?: string) => Promise<Array<{ label: string; keywords: string[]; paperIds: number[] }>>
       statsExtra: () => Promise<{

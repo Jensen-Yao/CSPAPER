@@ -1,5 +1,14 @@
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#98122e</item>
+        <item name="android:statusBarColor">#F2F6FC</item>
+        <item name="android:colorAccent">#1461D4</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F2F6FC</item>
+    </style>
+    <style name="ReaderDialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#1461D4</item>
+    </style>
+    <style name="ReaderDialogDark" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#77ACFF</item>
     </style>
 </resources>

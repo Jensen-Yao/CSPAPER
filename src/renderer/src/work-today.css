@@ -1,0 +1,106 @@
+.wb-pane-full.wb-today {
+  width: 100%; max-width: none; padding: 0; background: var(--bg);
+  container: work-day / inline-size;
+}
+.work-day-inner {
+  width: min(100%, 1300px); min-width: 0; margin-inline: auto;
+  padding: 30px clamp(22px, 4.5%, 56px) 36px;
+}
+.wb-today .wb-today-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; margin: 0 0 21px; padding-bottom: 18px; border-bottom: 2px solid var(--text);
+}
+.wb-today .wb-today-head h1 {
+  margin: 0; font-family: var(--display, var(--serif)); font-size: clamp(36px, 3.65vw, 61px);
+  font-weight: 500; letter-spacing: .015em; line-height: 1.12;
+}
+.work-day-heading { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.work-day-heading time { font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.work-day-focus {
+  --focus-surface: #f5f9ff;
+  --focus-edge: rgb(31 92 172 / 24%);
+  --focus-rim: rgb(255 255 255 / 92%);
+  --focus-glint: rgb(239 250 255 / 46%);
+  position: relative; isolation: isolate; overflow: hidden;
+  margin-bottom: 25px; min-width: 0; padding: 21px clamp(20px, 3%, 32px);
+  border: 1px solid var(--focus-edge); border-radius: 20px; background: var(--focus-surface);
+  box-shadow: 0 6px 20px rgb(27 65 135 / 10%);
+}
+.work-day-focus::before, .work-day-focus::after {
+  position: absolute; inset: 0; border-radius: inherit; content: ''; pointer-events: none;
+}
+.work-day-focus::before {
+  z-index: -2;
+  background: linear-gradient(90deg, var(--focus-surface) 0%, var(--focus-surface) 31%, color-mix(in srgb, var(--focus-surface) 94%, transparent) 57%, color-mix(in srgb, var(--focus-surface) 57%, transparent) 75%, transparent 98%),
+    url('./reading-glass.webp') right 68% / cover no-repeat;
+}
+.work-day-focus::after {
+  z-index: -1; inset: 1px;
+  background: radial-gradient(ellipse 56% 70% at 72% -18%, var(--focus-glint), transparent 81%);
+  box-shadow: inset 0 1px 1px var(--focus-rim), inset 1px 0 2px var(--focus-rim),
+    inset -1px -1px 3px var(--focus-glint), inset 0 -12px 22px rgb(43 105 190 / 10%);
+}
+[data-theme='dark'] .work-day-focus {
+  --focus-surface: #15243d;
+  --focus-edge: rgb(145 190 250 / 39%);
+  --focus-rim: rgb(191 224 255 / 31%);
+  --focus-glint: rgb(102 164 245 / 18%);
+  box-shadow: 0 7px 24px rgb(0 0 0 / 29%);
+}
+[data-theme='dark'] .work-day-focus::before {
+  background: linear-gradient(90deg, var(--focus-surface) 0%, var(--focus-surface) 30%, rgb(21 36 61 / 96%) 57%, rgb(18 34 63 / 69%) 77%, rgb(14 33 69 / 35%) 100%),
+    url('./reading-glass.webp') right 68% / cover no-repeat;
+}
+.work-day-focus h2, .work-day-focus p { max-inline-size: min(76%, 790px); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .work-day-focus::after { transition: filter 180ms ease; }
+  .work-day-focus:hover::after { filter: brightness(1.11); }
+}
+.work-day-kicker { color: var(--accent2); font-size: 12px; font-weight: 650; }
+.work-day-focus h2 { margin: 6px 0; font-family: var(--serif); font-size: clamp(21px, 2vw, 30px); line-height: 1.4; font-weight: 680; text-wrap: pretty; overflow-wrap: anywhere; }
+.work-day-focus p { color: var(--text-dim); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.work-day-focus > .rh-primary,.work-day-focus-actions,.work-day-focus .wb-today-row-actions { margin-top: 13px; }
+.work-day-focus-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.work-day-focus .wb-today-row-actions { justify-content: flex-start; }
+.work-day-focus .wb-today-row-actions button { min-width: 68px; min-height: 32px; padding-inline: 12px; }
+.work-day-focus .wb-today-row-actions button:first-child { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.work-day-focus .wb-today-row-actions button:first-child:hover { background: var(--accent2); }
+.work-day-focus .work-day-flash { margin-top: 10px; color: var(--ok); }
+
+.wb-today .work-day-grid { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(262px,1fr); gap: clamp(18px,3.6%,42px); align-items: start; }
+.work-day-main,.work-day-aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.work-day-section { position: relative; min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.work-day-section > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; }
+.work-day-section h2 { font-family: var(--serif); font-size: 20px; font-weight: 600; line-height: 1.35; }
+.work-day-section > header span { color: var(--text-dim); font-variant-numeric: tabular-nums; font-size: 12px; }
+.work-day-section article { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px; padding: 8px 0; border-top: 1px solid var(--border); }
+.work-day-section article strong { display: block; color: var(--text); line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; }
+.work-day-section article small { display: block; margin-top: 2px; color: var(--text-dim); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.work-day-section article.overdue small { color: var(--warn); }
+.work-day-section article.done strong { color: var(--text-dim); text-decoration: line-through; }
+.work-day-section button:not(.dock-grip) { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--accent2); border: 0; background: transparent; padding: 4px 6px; border-radius: var(--radius-sm); font-size: 12px; cursor: pointer; }
+.work-day-section button:not(.dock-grip):hover { background: var(--accent-soft); }
+.work-day-section button:disabled { opacity: .45; cursor: default; }
+.work-day-section .wb-today-row-actions { grid-area: auto; flex-wrap: nowrap; }
+.work-day-empty { color: var(--text-dim); font-size: 12px; line-height: 1.65; }
+.work-day-agenda { display: grid; grid-template-columns: 54px minmax(0,1fr); align-items: start; gap: 10px; padding-top: 5px; }
+.work-day-date { display: grid; justify-items: center; padding: 5px 3px 6px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent2); font-size: 10px; }
+.work-day-date strong { color: var(--accent2); font-family: var(--serif); font-size: 23px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.work-day-agenda .work-day-empty { padding-top: 5px; }
+.work-day-agenda article:first-of-type { border-top: 0; padding-top: 0; }
+.work-day-deadlines article { grid-template-columns: 36px minmax(0,1fr) auto; gap: 8px; }
+.work-day-deadlines article time { color: var(--accent2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.work-day-grid.dock-editing .work-day-section { outline: 1px dashed var(--accent-border); outline-offset: 2px; padding-top: 36px; }
+@container work-day (max-width:720px) { .wb-today .work-day-grid { grid-template-columns: 1fr; gap: 16px; } }
+@container work-day (max-width:760px) {
+  .work-day-focus::before { opacity: .66; }
+  .work-day-focus h2, .work-day-focus p { max-inline-size: 90%; }
+}
+@container work-day (max-width:440px) {
+  .work-day-inner { padding-inline: 14px; }
+  .work-day-focus { padding: 16px; }
+  .work-day-focus::before { opacity: .35; }
+  .work-day-focus h2, .work-day-focus p { max-inline-size: 100%; }
+  .wb-today .wb-today-head > div:last-child { flex-wrap: wrap; }
+  .work-day-heading { column-gap: 8px; }
+}

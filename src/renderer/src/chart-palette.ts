@@ -1,7 +1,6 @@
-// CSPAPER 统一图表色板·水墨八色（墨/黛/竹青/赭石/朱砂/青灰/绛/灰绿）
-// 浅色用宣纸上的矿物色，深色用夜墨上的亮色；与 styles.css --chart-* 同源。
-export const CHART_LIGHT = ['#4a443c', '#3f5266', '#5a7256', '#96703f', '#9e4a3a', '#476b6d', '#7d5a78', '#74805e']
-export const CHART_DARK = ['#b3a994', '#8ba3bd', '#96b492', '#c9a06a', '#d08272', '#86b3b5', '#b495af', '#a8b48c']
+// Canvas 与 SVG 共用色板。与 styles.css 的 --chart-* 同步。
+export const CHART_LIGHT = ['#1461d4', '#23747e', '#386e4a', '#86601c', '#a14c5e', '#536ba7', '#795ba1', '#687946']
+export const CHART_DARK = ['#77acff', '#6fc5cc', '#83c79e', '#ddb573', '#e894a8', '#9aafea', '#c3a4ed', '#aaba7c']
 
 export const isDarkUI = (): boolean => document.documentElement.getAttribute('data-theme') === 'dark'
 

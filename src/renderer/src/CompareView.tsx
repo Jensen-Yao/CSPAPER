@@ -1,543 +1,305 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CompareData, CompareTable, Paper } from './types'
-import { BASE_FIELDS, AI_DIMENSION_PRESETS } from './dimensions'
-import * as Icon from './Icon'
+import { DockLayout } from './DockLayout'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { analysisColumns, comparisonLanguages, comparisonResultLabels, metadataColumns, type AnalysisColumn,
+  type CompareTable, type ComparisonColumn, type ComparisonConfig, type ComparisonEvidence, type ComparisonLanguage,
+  type ComparisonResult, type ComparisonSelection, type ComparisonTarget } from '../../shared/comparison'
+import type { Paper, SourceRef } from './types'
 import { useDialog } from './Dialog'
-import { WORKSPACE_ACTION, type WorkspaceAction } from './workspace-actions'
+import FormDialog from './FormDialog'
+import RefViewer from './RefViewer'
+import * as Icon from './Icon'
+import { recentItems, rememberItem, WORKSPACE_ACTION, type WorkspaceAction } from './workspace-actions'
+import './compare.css'
 
 interface Props {
   papers: Paper[]
-  onJump: (slug: string, page: number) => void
+  workspaceKey?: string
+  visible?: boolean
+  onJump: (slug: string, page: number, snippet?: string, probe?: string, source?: SourceRef) => void
 }
 
-const fieldVal = (f: string, p: Paper): string => {
-  switch (f) {
-    case '标题': return p.title
-    case '作者': return p.authors || '—'
-    case '期刊名称': return p.venue || '—'
-    case '发表年份': return p.year != null ? String(p.year) : '—'
-    case '分类': return p.category || '—'
-    default: return '—'
-  }
+const blankColumn: Pick<AnalysisColumn,'label'|'criteria'|'valueKind'> = { label:'', criteria:'', valueKind:'text' }
+const message = (error: unknown): string => String(error).replace(/^Error: /,'').replace(/^Error invoking remote method '[^']+': Error: /,'')
+
+function columnConfig(table: CompareTable): ComparisonConfig {
+  return { title:table.title, paperIds:table.data.paperIds, columns:table.data.columns, language:table.data.language }
 }
 
-// AI 对比表格：多篇文献 × 多维度横向对比
-//  - 基础字段列直接提取（无需 AI）；分析维度由 AI 读原文提取要点并附页码出处
-export default function CompareView({ papers, onJump }: Props): JSX.Element {
+function CellStatus({result, missing}: {result?: ComparisonResult; missing?: boolean}) {
+  const label = missing ? '无可读正文' : result ? comparisonResultLabels[result.status] : '未生成'
+  return <span className="cmp-status" data-state={missing?'unavailable':result?.status??'empty'}>{label}{result?.locked?' · 已锁定':''}</span>
+}
+
+export default function CompareView({papers,workspaceKey,visible=true,onJump}:Props): JSX.Element {
   const dlg = useDialog()
-  const [tables, setTables] = useState<CompareTable[]>([])
-  const [activeId, setActiveId] = useState<number | null>(null)
-  const [genIds, setGenIds] = useState<Set<number>>(new Set())
-  const [err, setErr] = useState('')
-  const [showAddPaper, setShowAddPaper] = useState(false)
-  const [showAddDim, setShowAddDim] = useState(false)
-  const [dimSource, setDimSource] = useState<'builtin' | 'custom'>('builtin')
-  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [tables,setTables] = useState<CompareTable[]>([])
+  const [activeId,setActiveId] = useState<number | null>(null)
+  const [loaded,setLoaded] = useState(false)
+  const [error,setError] = useState('')
+  const [busy,setBusy] = useState<{id:number;kind:'generate'|'analyze'}|null>(null)
+  const [saving,setSaving] = useState(false)
+  const [dialog,setDialog] = useState<'papers'|'columns'|null>(null)
+  const [draft,setDraft] = useState<ComparisonConfig|null>(null)
+  const [custom,setCustom] = useState(blankColumn)
+  const [editingColumn,setEditingColumn] = useState<string|null>(null)
+  const [query,setQuery] = useState('')
+  const [category,setCategory] = useState('')
+  const [expanded,setExpanded] = useState<ComparisonTarget|null>(null)
+  const [reference,setReference] = useState<{paper:Paper;page:number;quote?:string;documentVersion?:string}|null>(null)
+  const [note,setNote] = useState('')
+  const [view,setView] = useState<'matrix'|'differences'>('matrix')
+  const [showMetadata,setShowMetadata] = useState(true)
+  const scroll = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x:number;y:number;left:number;top:number }|null>(null)
 
-  const [checkedFields, setCheckedFields] = useState<Set<string>>(new Set())
-  const [checkedDims, setCheckedDims] = useState<Set<string>>(new Set())
-  const [customDim, setCustomDim] = useState('')
-  const [genAllBusy, setGenAllBusy] = useState(false)
-  const [genAllProg, setGenAllProg] = useState('')
-  const cmpScrollRef = useRef<HTMLDivElement | null>(null)
-  const [panning, setPanning] = useState(false)
-  const panPointRef = useRef({ x: 0, y: 0, left: 0, top: 0 })
-  const panningRef = useRef(false)
+  const active = tables.find(table=>table.id===activeId)
+  const paperById = useMemo(()=>new Map(papers.map(paper=>[paper.id,paper])),[papers])
+  const saveTable = useCallback((table:CompareTable)=>setTables(items=>{
+    const existing=items.find(item=>item.id===table.id)
+    if(existing&&existing.revision>table.revision)return items
+    return existing ? items.map(item=>item.id===table.id?table:item) : [table,...items]
+  }),[])
 
-  const beginTablePan = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0 || event.pointerType === 'touch') return
-    const target = event.target as HTMLElement
-    if (target.closest('button, input, textarea, select, label, a, .cite-chip')) return
-    const container = cmpScrollRef.current
-    if (!container || container.scrollWidth <= container.clientWidth + 2) return
-    event.preventDefault()
-    window.getSelection()?.removeAllRanges()
-    container.setPointerCapture(event.pointerId)
-    panPointRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      left: container.scrollLeft,
-      top: container.scrollTop
-    }
-    panningRef.current = true
-    setPanning(true)
-  }
-  const moveTablePan = (event: React.PointerEvent<HTMLDivElement>): void => {
-    const container = cmpScrollRef.current
-    if (!container || !panningRef.current) return
-    const start = panPointRef.current
-    container.scrollLeft = Math.max(0, start.left - (event.clientX - start.x))
-    container.scrollTop = Math.max(0, start.top - (event.clientY - start.y))
-  }
-  const endTablePan = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (!panningRef.current) return
-    panningRef.current = false
-    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* pointer capture may already be released */ }
-    setPanning(false)
-  }
-
-  useEffect(() => {
-    void window.api
-      .compareList()
-      .then((ts) => {
-        if (ts.length === 0) {
-          void window.api.compareCreate().then((t) => {
-            setTables([t])
-            setActiveId(t.id)
-          })
-        } else {
-          setTables(ts)
-          setActiveId(ts[0].id)
-        }
-      })
-      .catch((e) => setErr(String(e)))
-  }, [])
-
-  const active = tables.find((t) => t.id === activeId) ?? null
-  // 添加文献：上百篇时按关键词与分类缩小范围
-  const [pickQuery, setPickQuery] = useState('')
-  const [pickCat, setPickCat] = useState('')
-  const pickCandidates = useMemo(() => {
-    const needle = pickQuery.trim().toLocaleLowerCase()
-    return papers.filter((p) => !active?.data.paperIds.includes(p.id)).filter((p) => !pickCat || p.category === pickCat).filter((p) => !needle || [p.title, p.authors, p.year, p.venue, ...(p.tags ?? [])].join(' ').toLocaleLowerCase().includes(needle))
-  }, [papers, active, pickQuery, pickCat])
   useEffect(()=>{
-    const handle=(event:Event)=>{
+    setTables([]);setActiveId(null);setExpanded(null);setReference(null);setError('');setLoaded(false)
+  },[workspaceKey])
+  useEffect(()=>{
+    if(!visible)return
+    let valid=true
+    void window.api.compareList().then(items=>{
+      if(!valid)return
+      setTables(items);setActiveId(id=>items.some(item=>item.id===id)?id:recentItems(workspaceKey,'comparison').find(value=>items.some(item=>item.id===value))??items[0]?.id??null);setLoaded(true)
+    }).catch(failure=>{if(valid){setError(message(failure));setLoaded(true)}})
+    const off=window.api.onCompareChanged(table=>{if(valid)saveTable(table)})
+    return ()=>{valid=false;off()}
+  },[visible,workspaceKey,saveTable])
+  useEffect(()=>{
+    const listener=(event:Event):void=>{
       const action=(event as CustomEvent<WorkspaceAction>).detail
       if(action.kind!=='artifact'||action.artifact.kind!=='comparison')return
-      void window.api.compareList().then(items=>{setTables(items);setActiveId(Number(action.artifact.entityId))}).catch(error=>setErr(String(error)))
+      const id=Number(action.artifact.entityId)
+      void window.api.compareGet(id).then(table=>{
+        if(!table)throw new Error('对比表已删除或在其他工作区')
+        saveTable(table);setActiveId(id);setExpanded(null);setReference(null);setView('matrix')
+      }).catch(failure=>setError(message(failure)))
     }
-    window.addEventListener(WORKSPACE_ACTION,handle)
-    return ()=>window.removeEventListener(WORKSPACE_ACTION,handle)
-  },[])
-  const paperById = useMemo(() => new Map(papers.map((p) => [p.id, p])), [papers])
-  const fields = active?.data.fields ?? ['作者', '期刊名称']
+    window.addEventListener(WORKSPACE_ACTION,listener)
+    return ()=>window.removeEventListener(WORKSPACE_ACTION,listener)
+  },[saveTable])
 
-  const mutate = (fn: (d: CompareData) => CompareData): void => {
-    if (!active) return
-    const next = fn({ ...active.data, cells: { ...active.data.cells } })
-    setTables((ts) => ts.map((t) => (t.id === active.id ? { ...t, data: next } : t)))
-    void window.api.compareSave(active.id, next).catch((e) => {
-      dlg.toast(`对比表保存失败：${String(e).replace(/^Error: /, '').slice(0, 90)}`, 'error')
-    })
-  }
-
-  const newTable = async (): Promise<void> => {
-    const t = await window.api.compareCreate()
-    setTables((ts) => [t, ...ts])
-    setActiveId(t.id)
-  }
-  const removeTable = async (id: number): Promise<void> => {
-    await window.api.compareDelete(id)
-    const rest = tables.filter((t) => t.id !== id)
-    setTables(rest)
-    if (activeId === id) setActiveId(rest[0]?.id ?? null)
-  }
-
-  const addPapers = (): void => {
-    if (!active) return
-    const ids = [...picked].filter((id) => !active.data.paperIds.includes(id))
-    if (!ids.length) return
-    mutate((d) => ({ ...d, paperIds: [...d.paperIds, ...ids] }))
-    setPicked(new Set())
-    setShowAddPaper(false)
-    void generateMissing(ids)
-  }
-  const removePaper = (pid: number): void => {
-    mutate((d) => {
-      const cells = { ...d.cells }
-      delete cells[String(pid)]
-      return { ...d, paperIds: d.paperIds.filter((x) => x !== pid), cells }
-    })
-  }
-
-  const confirmAddDims = (): void => {
-    if (!active) return
-    const newFields = [...checkedFields].filter((f) => !fields.includes(f))
-    const newDims = [...checkedDims].filter((d) => !active.data.dimensions.includes(d))
-    const custom = customDim.trim()
-    mutate((d) => ({
-      ...d,
-      fields: [...d.fields ?? [], ...newFields],
-      dimensions: [...d.dimensions, ...newDims, ...(custom && !d.dimensions.includes(custom) ? [custom] : [])]
-    }))
-    setCheckedFields(new Set())
-    setCheckedDims(new Set())
-    setCustomDim('')
-    setShowAddDim(false)
-  }
-
-  const generateOne = async (pid: number, dims?: string[]): Promise<void> => {
-    if (!active) return
-    setGenIds((s) => new Set(s).add(pid))
-    setErr('')
+  useEffect(()=>{
+    if(!visible||!activeId||!workspaceKey||!loaded)return
+    rememberItem(workspaceKey,'comparison',activeId)
+    const host=scroll.current
+    if(!host)return
+    const key='cspaper:matrix:'+workspaceKey+':'+activeId
     try {
-      const cells = await window.api.compareGenerate(pid, dims ?? active.data.dimensions)
-      mutate((d) => ({ ...d, cells: { ...d.cells, [String(pid)]: cells } }))
-    } catch (e) {
-      setErr(String(e).replace(/^Error: /, ''))
-    } finally {
-      setGenIds((s) => {
-        const n = new Set(s)
-        n.delete(pid)
-        return n
-      })
-    }
+      const [x,y]=JSON.parse(localStorage.getItem(key)||'[0,0]')
+      if(Number.isFinite(x)&&Number.isFinite(y))host.scrollTo(x,y)
+    } catch { /* 旧版没有视口记录 */ }
+    const save=()=>localStorage.setItem(key,JSON.stringify([host.scrollLeft,host.scrollTop]))
+    host.addEventListener('scroll',save,{passive:true})
+    return ()=>host.removeEventListener('scroll',save)
+  },[activeId,visible,workspaceKey,loaded,view])
+
+  const pending = active?.data.paperIds.reduce((count,paperId)=>count+active.data.columns.filter(column=>{
+    if(column.kind!=='analysis')return false
+    const cell=active.data.results[paperId]?.[column.id]
+    return !cell?.locked&&!['ready','not_mentioned','unavailable','manual','running'].includes(cell?.status??'')
+  }).length,0)??0
+  const unitResults = active ? Object.values(active.data.results).flatMap(Object.values) : []
+  const running = unitResults.filter(cell=>cell.status==='running').length
+  const canEdit = !!active?.workspaceId && !running && busy?.id!==active.id && !saving
+  const available = papers.filter(paper=>(!category||paper.category===category)&&
+    [paper.title,paper.authors,paper.venue,paper.year,paper.doi,...(paper.tags??[])].join(' ').normalize('NFKC').toLocaleLowerCase().includes(query.trim().normalize('NFKC').toLocaleLowerCase()))
+  const categories = [...new Set(papers.map(paper=>paper.category))].filter(Boolean)
+  const shownColumns = active?.data.columns.filter(column=>showMetadata||column.kind==='analysis')??[]
+  const expandedColumn = active?.data.columns.find(column=>column.id===expanded?.columnId)
+  const expandedPaper = expanded ? paperById.get(expanded.paperId) : undefined
+  const expandedResult = expanded&&active ? active.data.results[expanded.paperId]?.[expanded.columnId] : undefined
+
+  const openEvidence = (paper:Paper,source:ComparisonEvidence):void=>setReference({paper,...source})
+
+  const newTable = async ():Promise<void>=>{
+    setSaving(true);setError('')
+    try{const table=await window.api.compareCreate();saveTable(table);setActiveId(table.id);setExpanded(null);setReference(null);setView('matrix')}
+    catch(failure){setError(message(failure))}finally{setSaving(false)}
+  }
+  const configure=async (config:ComparisonConfig):Promise<void>=>{
+    if(!active||!canEdit)return
+    setSaving(true);setError('')
+    try{saveTable(await window.api.compareConfigure(active.id,active.revision,config));setDialog(null);setDraft(null);setExpanded(null)}
+    catch(failure){setError(message(failure))}finally{setSaving(false)}
+  }
+  const removeTable=async ():Promise<void>=>{
+    if(!active||!canEdit||!(await dlg.confirm({title:'删除对比表',message:`${active.title} 中的对比结果将被删除。`,okText:'删除',danger:true})))return
+    try{
+      if(!await window.api.compareDelete(active.id,active.revision))throw new Error('对比表已更新，请重新打开后操作')
+      setTables(items=>items.filter(table=>table.id!==active.id));setActiveId(tables.find(table=>table.id!==active.id)?.id??null);setExpanded(null)
+    }catch(failure){setError(message(failure))}
+  }
+  const run=async (kind:'generate'|'analyze',selection:ComparisonSelection={mode:'missing'}):Promise<void>=>{
+    if(!active||!canEdit)return
+    setBusy({id:active.id,kind});setError('')
+    if(kind==='analyze')setView('differences')
+    try{saveTable(await (kind==='analyze'?window.api.compareAnalyze(active.id):window.api.compareGenerate(active.id,selection)))}
+    catch(failure){if(!/已停止/.test(message(failure)))setError(message(failure))}finally{setBusy(null)}
+  }
+  const editCell=async (locked:boolean,text?:string):Promise<void>=>{
+    if(!active||!expanded||!canEdit)return
+    setSaving(true);setError('')
+    try{saveTable(await window.api.compareEditCell(active.id,active.revision,expanded.paperId,expanded.columnId,{text,locked}));setNote('')}
+    catch(failure){setError(message(failure))}finally{setSaving(false)}
+  }
+  const exportTable=async (format:'md'|'csv'):Promise<void>=>{
+    if(!active)return
+    try{if(await window.api.compareExport(active.id,format))dlg.toast('已导出对比表','ok')}
+    catch(failure){setError(message(failure))}
+  }
+  const openDialog=(next:'papers'|'columns'):void=>{
+    if(!active||!canEdit)return
+    setError('');setDraft(columnConfig(active));setDialog(next);setCustom(blankColumn);setEditingColumn(null);setQuery('');setCategory('')
+  }
+  const setColumns=(columns:ComparisonColumn[])=>setDraft(current=>current?{...current,columns}:current)
+  const moveColumn=(index:number,by:number):void=>{
+    if(!draft||index+by<0||index+by>=draft.columns.length)return
+    const columns=[...draft.columns];[columns[index],columns[index+by]]=[columns[index+by],columns[index]];setColumns(columns)
+  }
+  const updateCustom=():void=>{
+    if(!draft||!custom.label.trim())return
+    const column:AnalysisColumn={kind:'analysis',id:editingColumn??`custom-${crypto.randomUUID()}`,...custom,label:custom.label.trim()}
+    setColumns(editingColumn?draft.columns.map(item=>item.id===editingColumn?column:item):[...draft.columns,column])
+    setCustom(blankColumn);setEditingColumn(null)
   }
 
-  const generateMissing = async (onlyIds?: number[]): Promise<void> => {
-    if (!active || genAllBusy) return
-    const ids = (onlyIds ?? active.data.paperIds).filter((id) => {
-      const cells = active.data.cells[String(id)]
-      return !cells || Object.keys(cells).length === 0
-    })
-    if (!ids.length) return
-    setGenAllBusy(true);setGenIds(new Set(ids));setErr('')
-    for (let k = 0; k < ids.length; k++) setGenAllProg(`${k + 1}/${ids.length}`)
-    try {
-      const updated=await window.api.comparisonUpdate(active.id,active.data.paperIds,active.data.dimensions,ids)
-      setTables(ts=>ts.map(item=>item.id===updated.id?updated:item))
-    } catch(error) {
-      setErr(String(error).replace(/^Error: /,''))
-    } finally {
-      setGenIds(new Set());setGenAllProg('');setGenAllBusy(false)
-    }
-  }
-
-  const paperRow = (pid: number, idx: number): JSX.Element => {
-    const p = paperById.get(pid)
-    const cells = active?.data.cells[String(pid)] ?? {}
-    const gen = genIds.has(pid)
-    return (
-      <tr key={pid}>
-        <td className="cmp-idx">{idx + 1}</td>
-        <td className="cmp-title">
-          {p ? (
-            <>
-              <div className="cmp-title-text" title={p.title} onClick={() => onJump(p.slug, 1)}>
-                {p.title}
-              </div>
-              <div className="cmp-title-actions">
-                <button className="cmp-mini" disabled={gen} title="AI 重新提取本篇要点" onClick={() => void generateOne(pid)}>
-                  {gen ? '提取中…' : <>生成</>}
-                </button>
-                <button className="cmp-mini danger" title="从对比中移除" onClick={() => removePaper(pid)}>
-                  移除
-                </button>
-              </div>
-            </>
-          ) : (
-            <span className="cmp-missing">文献已删除</span>
-          )}
-        </td>
-        {fields.filter((f) => f !== '标题').map((f) => (
-          <td key={f} className="cmp-meta">
-            {p ? fieldVal(f, p) : '—'}
-          </td>
-        ))}
-        {(active?.data.dimensions ?? []).map((dim) => (
-          <td key={dim} className="cmp-cell">
-            {(cells[dim] ?? []).length === 0 ? (
-              <span className="cmp-empty">{gen ? '提取中…' : '—'}</span>
-            ) : (
-              <ul className="cmp-points">
-                {cells[dim].map((c, i) => {
-                  const pg = c.p
-                  return (
-                    <li key={i}>
-                      <span>{c.t}</span>
-                      {pg != null && p && (
-                        <button className="cite-chip" title={`跳到第 ${pg} 页`} onClick={() => onJump(p.slug, pg)}>
-                          {pg}
-                        </button>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </td>
-        ))}
-      </tr>
-    )
-  }
-
-  if (!active) {
-    return (
-      <div className="cmp-wrap">
-        <div className="empty-viewer">
-          <div className="big"><Icon.Compare size={34} /></div>
-          <div className="headline">AI 对比表格</div>
-          <div className="tip">{err || '正在加载对比表…'}</div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="cmp-wrap">
-      <div className="tabbar">
-        {tables.map((t) => (
-          <div key={t.id} className={`tab ${t.id === activeId ? 'active' : ''}`} onClick={() => setActiveId(t.id)} title={t.title}>
-            <span className="tab-title">{t.title}</span>
-            <span
-              className="x"
-              title="删除此对比表"
-              onClick={(e) => {
-                e.stopPropagation()
-                void removeTable(t.id)
-              }}
-            >
-              <Icon.X size={11} />
-            </span>
-          </div>
-        ))}
-        <div className="tab cmp-add-tab" title="新建对比表" onClick={() => void newTable()}>
-          <Icon.Plus size={13} />
-        </div>
-      </div>
-
-      <div className="cmp-toolbar">
-        <button className="cmp-btn" onClick={() => { setPicked(new Set()); setShowAddPaper(true) }}>
-          <Icon.Plus size={13} /> 添加文献
-        </button>
-        <button className="cmp-btn" onClick={() => { setDimSource('builtin'); setShowAddDim(true) }}>
-          <Icon.Plus size={13} /> 添加维度
-        </button>
-        <button className="cmp-btn primary" disabled={genAllBusy || active.data.paperIds.length === 0} onClick={() => void generateMissing()} title="对所有还没提取过要点的文献跑一遍 AI">
-          {genAllBusy ? `AI 提取中 ${genAllProg}…` : <>AI 填全表</>}
-        </button>
-        <span style={{ flex: 1 }} />
-        <button className="cmp-btn" onClick={() => void window.api.compareExport(active.id, 'md')}>
-          导出 Markdown
-        </button>
-        <button className="cmp-btn" onClick={() => void window.api.compareExport(active.id, 'csv')}>
-          导出 CSV
-        </button>
-      </div>
-
-      <div className="cmp-meta-bar">
-        <span>{active.data.paperIds.length} 篇文献</span>
-        <i />
-        <span>{active.data.dimensions.length} 个维度</span>
-        <i />
-        <span>拖动表格可上下左右查看；点击页码回到原文</span>
-      </div>
-
-      {err && <div className="cmp-err">{err}</div>}
-
-      {active.data.paperIds.length === 0 ? (
-        <div className="empty-viewer">
-          <div className="big"><Icon.Compare size={34} /></div>
-          <div className="headline">多篇文献横向对比</div>
-          <div className="tip">
-            点「⊕ 添加文献」选入 2 篇以上论文：基础字段（作者 / 期刊…）直接提取，分析维度由 AI 读原文提取要点，
-            每条要点附页码出处，点击角标跳回原文验证。
-          </div>
-        </div>
-      ) : (
-        <div
-          ref={cmpScrollRef}
-          className={`cmp-scroll ${panning ? 'panning' : ''}`}
-          role="region"
-          aria-label="对比表内容：可拖动上下左右滚动"
-          onPointerDown={beginTablePan}
-          onPointerMove={moveTablePan}
-          onPointerUp={endTablePan}
-          onPointerCancel={endTablePan}
-        >
-          <table className="cmp-table">
-            <thead>
-              <tr>
-                <th className="cmp-idx">#</th>
-                <th className="cmp-title">标题</th>
-                {fields.filter((f) => f !== '标题').map((f) => (
-                  <th key={f} className="cmp-field-col" title="基础字段 · 直接提取">
-                    {f}
-                  </th>
-                ))}
-                {active.data.dimensions.map((d) => (
-                  <th key={d} title="AI 维度 · 读原文提取要点">
-                    {d}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {active.data.paperIds.map((pid, i) => paperRow(pid, i))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {showAddPaper && (
-        <div className="modal-mask" onMouseDown={() => setShowAddPaper(false)}>
-          <div className="modal modal-pad" style={{ width: 520 }} onMouseDown={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h2>添加文献到对比表</h2>
-              <button className="modal-x" onClick={() => setShowAddPaper(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="cmp-pick-tools">
-              <input className="set-input" aria-label="搜索要添加的文献" placeholder="搜索标题、作者、标签…" value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} autoFocus />
-              <select className="set-input" aria-label="按分类筛选" value={pickCat} onChange={(e) => setPickCat(e.target.value)}>
-                <option value="">全部分类</option>
-                {[...new Set(papers.map((p) => p.category))].sort().map((c) => <option key={c} value={c}>{c.replace(/^\d+-/, '')}</option>)}
-              </select>
-            </div>
-            <div className="cmp-pick-list">
-              {pickCandidates.length === 0 && (
-                <div className="cmp-empty" style={{ padding: 16 }}>
-                  {papers.filter((p) => !active.data.paperIds.includes(p.id)).length === 0 ? '库里的文献都已加入' : '没有匹配的文献'}
-                </div>
-              )}
-              {pickCandidates
-                .map((p) => (
-                  <label key={p.id} className="cmp-pick-row">
-                    <input
-                      type="checkbox"
-                      checked={picked.has(p.id)}
-                      onChange={(e) =>
-                        setPicked((s) => {
-                          const n = new Set(s)
-                          if (e.target.checked) n.add(p.id)
-                          else n.delete(p.id)
-                          return n
-                        })
-                      }
-                    />
-                    <span className="ellipsis">{p.title}</span>
-                  </label>
-                ))}
-            </div>
-            <div className="modal-actions">
-              <span className="hint" style={{ flex: 1 }}>
-                加入后自动 AI 提取要点
-              </span>
-              <button className="btn ghost" onClick={() => setShowAddPaper(false)}>
-                取消
-              </button>
-              <button className="btn" disabled={picked.size === 0} onClick={addPapers}>
-                添加 {picked.size} 篇
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showAddDim && (
-        <div className="modal-mask" onMouseDown={() => setShowAddDim(false)}>
-          <div className="modal modal-pad" style={{ width: 560 }} onMouseDown={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h2>添加维度</h2>
-              <button className="modal-x" onClick={() => setShowAddDim(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="dim-body">
-              <div className="dim-sub">从预设维度中选择，快速添加常用学术维度</div>
-              <div className="dim-src-row">
-                <button className={`dim-src ${dimSource === 'builtin' ? 'on' : ''}`} onClick={() => setDimSource('builtin')}>
-                  <b><Icon.Table size={12}/> 内置维度</b>
-                  <span>基础字段直接提取，分析维度由 AI 生成</span>
-                </button>
-                <button className={`dim-src ${dimSource === 'custom' ? 'on' : ''}`} onClick={() => setDimSource('custom')}>
-                  <b>自定义维度</b>
-                  <span>命名该维度，让 AI 按你的口径提取</span>
-                </button>
-              </div>
-
-              {dimSource === 'builtin' ? (
-                <div className="dim-scroll">
-                  <div className="dim-group-title">基础信息 · 直接提取（{BASE_FIELDS.length}）</div>
-                  <div className="dim-grid">
-                    {BASE_FIELDS.map((f) => {
-                      const exists = fields.includes(f.id)
-                      const checked = checkedFields.has(f.id)
-                      return (
-                        <button
-                          key={f.id}
-                          className={`dim-card ${checked || exists ? 'on' : ''} ${exists ? 'exists' : ''}`}
-                          disabled={exists}
-                          title={exists ? '已添加' : f.desc}
-                          onClick={() =>
-                            setCheckedFields((s) => {
-                              const n = new Set(s)
-                              if (n.has(f.id)) n.delete(f.id)
-                              else n.add(f.id)
-                              return n
-                            })
-                          }
-                        >
-                          <span className="dim-name">{f.id}</span>
-                          <span className="dim-desc">{f.desc}</span>
-                          <span className="dim-check">{exists ? '✓ 已添加' : checked ? '✓' : ''}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <div className="dim-group-title">分析维度 · AI 提取（{AI_DIMENSION_PRESETS.length}）</div>
-                  <div className="dim-grid">
-                    {AI_DIMENSION_PRESETS.map((d) => {
-                      const exists = active.data.dimensions.includes(d.name)
-                      const checked = checkedDims.has(d.name)
-                      return (
-                        <button
-                          key={d.name}
-                          className={`dim-card ${checked || exists ? 'on' : ''} ${exists ? 'exists' : ''}`}
-                          disabled={exists}
-                          title={exists ? '已添加' : d.desc}
-                          onClick={() =>
-                            setCheckedDims((s) => {
-                              const n = new Set(s)
-                              if (n.has(d.name)) n.delete(d.name)
-                              else n.add(d.name)
-                              return n
-                            })
-                          }
-                        >
-                          <span className="dim-name">{d.name}</span>
-                          <span className="dim-desc">{d.desc}</span>
-                          <span className="dim-check">{exists ? '✓ 已添加' : checked ? '✓' : ''}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="dim-custom">
-                  <div className="field">
-                    <label>维度名称</label>
-                    <input
-                      autoFocus
-                      placeholder="如：实验数据集、硬件平台、成本分析…"
-                      value={customDim}
-                      onChange={(e) => setCustomDim(e.target.value)}
-                    />
-                    <div className="hint">确认后点每行的「生成」，AI 会按该维度读原文提取要点（附页码出处）。</div>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="modal-actions">
-              <span className="hint" style={{ flex: 1 }}>
-                已选择 {checkedFields.size + checkedDims.size + (dimSource === 'custom' && customDim.trim() ? 1 : 0)} 个维度
-              </span>
-              <button className="btn ghost" onClick={() => setShowAddDim(false)}>
-                取消
-              </button>
-              <button
-                className="btn"
-                disabled={checkedFields.size + checkedDims.size === 0 && !(dimSource === 'custom' && customDim.trim())}
-                onClick={confirmAddDims}
-              >
-                确认添加
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+  return <section className="cmp-wrap cmp-v2" aria-label="文献对比">
+    <div className="tabbar cmp-tabs" aria-label="对比表">
+      {tables.map(table=><button key={table.id} type="button" className={`tab ${table.id===activeId?'active':''}`} aria-pressed={table.id===activeId} title={table.title}
+        onClick={()=>{setActiveId(table.id);setExpanded(null);setReference(null);setError('');setView('matrix')}}>{table.title}</button>)}
+      <button type="button" className="tab cmp-add-tab" aria-label="新建对比表" title="新建对比表" disabled={saving} onClick={()=>void newTable()}><Icon.Plus size={15}/></button>
     </div>
-  )
+    {error&&<div className="cmp-err" role="alert">{error}</div>}
+    {!active?<div className="empty-viewer"><div className="big"><Icon.Compare size={34}/></div><div className="headline">文献对比</div>
+      <div className="tip">{loaded?'在同一张表里核对研究方法、实验条件与结论。':'正在加载对比表…'}</div>
+      {loaded&&<button type="button" className="btn" disabled={saving} onClick={()=>void newTable()}>新建对比表</button>}</div>:<>
+      <div className="cmp-toolbar">
+        <button type="button" className="cmp-btn" disabled={!canEdit} onClick={()=>openDialog('papers')}><Icon.Plus size={14}/>添加文献</button>
+        <button type="button" className="cmp-btn" disabled={!canEdit} onClick={()=>openDialog('columns')}><Icon.Filter size={14}/>表格与维度</button>
+        <button type="button" className="cmp-btn primary" disabled={!canEdit||!pending} onClick={()=>void run('generate')}><Icon.Sparkle size={14}/>补齐待处理{pending?` (${pending})`:''}</button>
+        {(running>0||busy?.id===active.id)&&<button type="button" className="cmp-btn" onClick={()=>void window.api.compareCancel(active.id).catch(failure=>setError(message(failure)))}><Icon.Stop size={14}/>停止</button>}
+        <div className="cmp-toolbar-spacer"/>
+        <button type="button" className="cmp-btn" disabled={!active.data.paperIds.length} onClick={()=>void exportTable('md')}>Markdown</button>
+        <button type="button" className="cmp-btn" disabled={!active.data.paperIds.length} onClick={()=>void exportTable('csv')}>CSV</button>
+        <button type="button" className="cmp-btn" disabled={!canEdit} onClick={()=>void removeTable()}>删除表</button>
+      </div>
+      {active.workspaceId===null&&<div className="cmp-legacy">旧表的归属待确认。<button type="button" className="cmp-btn" onClick={()=>void window.api.compareClaim(active.id).then(saveTable).catch(failure=>setError(message(failure)))}>归入当前工作区</button></div>}
+      <div className="cmp-meta-bar">
+        <button type="button" className="cmp-view-choice" aria-pressed={view==='matrix'} onClick={()=>setView('matrix')}>对比矩阵</button>
+        <button type="button" className="cmp-view-choice" aria-pressed={view==='differences'} onClick={()=>setView('differences')}>差异分析</button>
+        <span className="cmp-count">{active.data.paperIds.length} 篇 · {active.data.columns.filter(column=>column.kind==='analysis').length} 个分析维度 · {comparisonLanguages[active.data.language]}</span>
+        {running>0&&<span role="status">正在处理 {running} 个单元格</span>}
+        {view==='matrix'&&<label className="cmp-show-fields"><input type="checkbox" checked={showMetadata} onChange={event=>setShowMetadata(event.target.checked)}/> 题录列</label>}
+      </div>
+      {view==='differences'?<div className="cmp-differences">
+        <div className="cmp-diff-head"><h2>跨论文差异</h2><button type="button" className="cmp-btn primary" disabled={!canEdit||active.data.paperIds.length<2} onClick={()=>void run('analyze')}>
+          {busy?.kind==='analyze'&&busy.id===active.id?'正在分析…':'生成差异分析'}</button></div>
+        {!active.data.differences.length&&<p className="cmp-empty">分析仅使用至少两篇论文的已核验证据。先生成表格要点，再归纳差异。</p>}
+        {active.data.differences.map((difference,index)=><article key={index}>
+          <h3>{active.data.columns.find(column=>column.id===difference.columnId)?.label??'分析'}</h3><p dir="auto">{difference.text}</p>
+          {difference.translation&&<p lang="en" className="cmp-translation">{difference.translation}</p>}
+          <div className="cmp-citations">{difference.references.map(({paperId,findingIndex},position)=>{
+            const evidence=active.data.results[paperId]?.[difference.columnId]?.findings[findingIndex]?.evidence[0],paper=paperById.get(paperId)
+            return evidence&&paper&&<button key={position} type="button" className="cite-chip" onClick={()=>openEvidence(paper,evidence)} title={evidence.quote}>{paper.title} · {evidence.page} 页</button>
+          })}</div>
+        </article>)}
+      </div>:active.data.paperIds.length===0?<div className="empty-viewer"><div className="big"><Icon.Table size={34}/></div><div className="headline">添加要比较的文献</div>
+        <div className="tip">题录字段即刻可比，原文要点按选定维度生成。</div>{canEdit&&<button type="button" className="btn" onClick={()=>openDialog('papers')}>选择文献</button>}</div>:<DockLayout group="comparison" className="cmp-matrix" paired>
+        <div ref={scroll} data-panel="matrix" data-label="对比矩阵" className="cmp-scroll" tabIndex={0} role="region" aria-label="对比表内容：可拖动上下左右滚动"
+          onPointerDown={event=>{
+            if(event.button!==0||event.pointerType==='touch'||(event.target as HTMLElement).closest('button,input,label,p,span'))return
+            const host=scroll.current;if(!host||host.scrollWidth<=host.clientWidth+2&&host.scrollHeight<=host.clientHeight+2)return
+            drag.current={x:event.clientX,y:event.clientY,left:host.scrollLeft,top:host.scrollTop}
+          }} onPointerMove={event=>{
+            const point=drag.current,host=scroll.current;if(!point||!host)return
+            if(!event.buttons){drag.current=null;return}
+            const dx=event.clientX-point.x,dy=event.clientY-point.y
+            if(Math.abs(dx)+Math.abs(dy)<5)return
+            if(!host.hasPointerCapture(event.pointerId))host.setPointerCapture(event.pointerId)
+            host.scrollLeft=point.left-dx;host.scrollTop=point.top-dy
+          }} onPointerUp={()=>{drag.current=null}} onPointerCancel={()=>{drag.current=null}}>
+          <table className="cmp-table"><thead><tr><th className="cmp-idx" scope="col">#</th><th className="cmp-title" scope="col">文献</th>
+            {shownColumns.map(column=><th key={column.id} scope="col" title={column.kind==='analysis'?column.criteria:undefined}>{column.label}</th>)}</tr></thead>
+            <tbody>{active.data.paperIds.map((paperId,index)=>{
+              const paper=paperById.get(paperId)
+              return <tr key={paperId}><td className="cmp-idx">{index+1}</td><td className="cmp-title">
+                {paper?<button type="button" className="cmp-title-text" dir="auto" onClick={()=>onJump(paper.slug,1)}>{paper.title}</button>:<span className="cmp-missing">#{paperId} · 文献不可用</span>}
+                <div className="cmp-title-actions"><button type="button" className="cmp-mini" disabled={!canEdit||paper?.source_kind!=='pdf'} onClick={()=>void run('generate',{mode:'selected',targets:shownColumns.filter(column=>column.kind==='analysis').map(column=>({paperId,columnId:column.id}))})}>生成本行</button>
+                  <button type="button" className="cmp-mini" disabled={!canEdit} onClick={()=>void configure({...columnConfig(active),paperIds:active.data.paperIds.filter(id=>id!==paperId)})}>移除</button></div></td>
+                {shownColumns.map(column=>{
+                  if(column.kind==='metadata')return <td key={column.id} className="cmp-meta" dir="auto">{paper?.[column.field]||'—'}</td>
+                  const result=active.data.results[paperId]?.[column.id], first=result?.findings[0]
+                  return <td key={column.id} className="cmp-cell"><button type="button" className="cmp-cell-open" aria-label={`查看${paper?.title??paperId}的${column.label}`}
+                    aria-pressed={expanded?.paperId===paperId&&expanded.columnId===column.id} onClick={()=>{setExpanded({paperId,columnId:column.id});setNote('')}}>
+                    <CellStatus result={result} missing={!paper||paper.source_kind==='record'}/>
+                    {first&&<span className="cmp-cell-preview" dir="auto">{first.text}</span>}
+                    {(result?.findings.length??0)>1&&<span className="cmp-cell-more">另有 {(result?.findings.length??1)-1} 条</span>}
+                  </button>
+                    {first?.evidence[0]&&paper&&<button type="button" className="cite-chip" title={first.evidence[0].quote} onClick={()=>openEvidence(paper,first.evidence[0])}>{first.evidence[0].page} 页</button>}
+                  </td>
+                })}</tr>
+            })}</tbody></table>
+        </div>
+        {expanded&&expandedColumn&&<aside data-panel="evidence" className="cmp-cell-panel" aria-label="单元格证据">
+          <div className="cmp-panel-head"><h2>{expandedColumn.label}</h2><button type="button" className="cmp-btn" aria-label="关闭单元格核验区" onClick={()=>setExpanded(null)}><Icon.X size={15}/></button></div>
+          <p className="cmp-panel-paper" dir="auto">{expandedPaper?.title??`#${expanded.paperId} · 文献不可用`}</p>
+          {expandedColumn.kind==='analysis'&&expandedColumn.criteria&&<p className="cmp-panel-criteria">{expandedColumn.criteria}</p>}
+          <CellStatus result={expandedResult} missing={!expandedPaper||expandedPaper.source_kind==='record'}/>
+          {expandedResult?.error&&<p className="cmp-panel-criteria">{expandedResult.error}</p>}
+          <ol className="cmp-findings">{expandedResult?.findings.map((finding,index)=><li key={index}>
+            <p dir="auto">{finding.text}</p>{finding.translation&&<p className="cmp-translation" lang="en">{finding.translation}</p>}
+            {finding.metric&&<dl>{Object.entries(finding.metric).filter(([,value])=>value).map(([key,value])=><div key={key}><dt>{{name:'指标',value:'数值',unit:'单位',dataset:'数据集',split:'划分',baseline:'基线',conditions:'条件'}[key]}</dt><dd dir="auto">{value}</dd></div>)}</dl>}
+            {finding.evidence.map((source,position)=><blockquote key={position}><p dir="auto">{source.quote}</p>{expandedPaper&&
+              <button type="button" className="cite-chip" onClick={()=>openEvidence(expandedPaper,source)}>核验 PDF 第 {source.page} 页{expandedResult?.status==='stale'?' · 文档有更新':''}</button>}</blockquote>)}
+            {finding.historicalPage&&expandedPaper&&<button type="button" className="cite-chip" onClick={()=>setReference({paper:expandedPaper,page:finding.historicalPage!})}>历史页码 {finding.historicalPage} · 待核验</button>}
+          </li>)}</ol>
+          {canEdit&&<><div className="cmp-panel-actions"><button type="button" className="cmp-btn" disabled={expandedResult?.locked||expandedPaper?.source_kind!=='pdf'} onClick={()=>void run('generate',{mode:'selected',targets:[expanded]})}>重新生成</button>
+            {expandedResult&&<button type="button" className="cmp-btn" onClick={()=>void editCell(!expandedResult.locked)}>{expandedResult.locked?'解除锁定':'锁定结果'}</button>}</div>
+          <label className="cmp-manual">手工补充（保存后锁定）<textarea className="set-input" maxLength={2500} value={note} placeholder={expandedResult?.findings.find(finding=>finding.manual)?.text} onChange={event=>setNote(event.target.value)}/></label>
+            <button type="button" className="cmp-btn" disabled={!note.trim()} onClick={()=>void editCell(true,note)}>保存手工结果</button></>}
+        </aside>}
+      </DockLayout>}
+    </>}
+    {reference&&<aside className="cmp-reference" aria-label="PDF 引文核验"><RefViewer paper={reference.paper} page={reference.page} snippet={reference.quote}
+      documentVersion={reference.documentVersion} width={Math.min(460,Math.max(285,window.innerWidth-40))} onClose={()=>setReference(null)}/></aside>}
+    {dialog&&draft&&<FormDialog title={dialog==='papers'?'添加文献到对比表':'表格与维度'} saveLabel={dialog==='papers'?'确认选择':'保存设置'}
+      wide saving={saving} error={error} disabled={dialog==='columns'&&(!draft.title.trim()||!!editingColumn)}
+      onClose={()=>{setDialog(null);setDraft(null);setError('')}} onSave={()=>void configure(draft)}>
+      {dialog==='papers'?<><div className="cmp-picker-filters"><input className="set-input" aria-label="搜索要添加的文献" placeholder="搜索标题、作者、DOI 或标签" value={query} onChange={event=>setQuery(event.target.value)} autoFocus/>
+        <select className="set-input" aria-label="按分类筛选" value={category} onChange={event=>setCategory(event.target.value)}><option value="">全部分类</option>{categories.map(cat=><option key={cat}>{cat}</option>)}</select></div>
+        <div className="cmp-picker-list" aria-label="候选文献">{available.map(paper=><label key={paper.id} className="cmp-pick-row"><input type="checkbox"
+          checked={draft.paperIds.includes(paper.id)} disabled={draft.paperIds.length>=50&&!draft.paperIds.includes(paper.id)} onChange={event=>setDraft({...draft,paperIds:event.target.checked?[...draft.paperIds,paper.id]:draft.paperIds.filter(id=>id!==paper.id)})}/>
+          <span><strong dir="auto">{paper.title}</strong><small>{[paper.authors,paper.year,paper.source_kind==='record'?'仅题录':paper.category].filter(Boolean).join(' · ')}</small></span></label>)}
+          {!available.length&&<div className="cmp-empty">未找到匹配的文献。</div>}</div><small>已选 {draft.paperIds.length} / 50 篇</small></>:<>
+        <div className="cmp-config-head"><label>表名<input className="set-input" maxLength={180} value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
+          <label>输出语言<select className="set-input" value={draft.language} onChange={event=>setDraft({...draft,language:event.target.value as ComparisonLanguage})}>
+            {Object.entries(comparisonLanguages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label></div>
+        <div className="cmp-column-list">{draft.columns.map((column,index)=><div key={column.id} className="cmp-column-row">
+          <span><strong>{column.label}</strong><small>{column.kind==='analysis'?column.criteria||'由 AI 从原文提取':'题录字段'}</small></span>
+          <button type="button" className="cmp-mini" aria-label={`${column.label}上移`} disabled={index===0} onClick={()=>moveColumn(index,-1)}><Icon.ChevronU size={13}/></button>
+          <button type="button" className="cmp-mini" aria-label={`${column.label}下移`} disabled={index===draft.columns.length-1} onClick={()=>moveColumn(index,1)}><Icon.ChevronD size={13}/></button>
+          {column.kind==='analysis'&&<button type="button" className="cmp-mini" onClick={()=>{setEditingColumn(column.id);setCustom({label:column.label,criteria:column.criteria,valueKind:column.valueKind})}}>编辑</button>}
+          <button type="button" className="cmp-mini" aria-label={`删除维度 ${column.label}`} onClick={()=>{setColumns(draft.columns.filter(item=>item.id!==column.id));if(editingColumn===column.id){setEditingColumn(null);setCustom(blankColumn)}}}>移除</button>
+        </div>)}</div>
+        <div className="cmp-presets">{[...metadataColumns,...analysisColumns].filter(column=>!draft.columns.some(item=>item.id===column.id||item.label===column.label)).map(column=>
+          <button key={column.id} type="button" className="cmp-btn" disabled={column.kind==='analysis'&&draft.columns.filter(item=>item.kind==='analysis').length>=12} onClick={()=>setColumns([...draft.columns,column])}><Icon.Plus size={12}/>{column.label}</button>)}</div>
+        <fieldset className="cmp-custom"><legend>{editingColumn?'编辑分析维度':'自定义维度'}</legend>
+          <label>维度名称<input className="set-input" value={custom.label} maxLength={100} onChange={event=>setCustom({...custom,label:event.target.value})}/></label>
+          <label>提取口径<textarea className="set-input" value={custom.criteria} maxLength={1500} onChange={event=>setCustom({...custom,criteria:event.target.value})}/></label>
+          <label>内容类型<select className="set-input" value={custom.valueKind} onChange={event=>setCustom({...custom,valueKind:event.target.value==='metric'?'metric':'text'})}><option value="text">学术要点</option><option value="metric">指标与实验条件</option></select></label>
+          <button type="button" className="cmp-btn" disabled={!custom.label.trim()||!editingColumn&&draft.columns.filter(item=>item.kind==='analysis').length>=12} onClick={updateCustom}>{editingColumn?'应用编辑':'添加维度'}</button>
+          {editingColumn&&<button type="button" className="cmp-btn" onClick={()=>{setEditingColumn(null);setCustom(blankColumn)}}>取消编辑</button>}
+        </fieldset>
+      </>}
+    </FormDialog>}
+  </section>
 }

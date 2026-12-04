@@ -4,6 +4,20 @@ export const WEB_HIT_SOURCES=['bing','duckduckgo','brave','tavily','exa','serper
 export type WebHitSource=typeof WEB_HIT_SOURCES[number]
 export interface WebHit { title:string;url:string;snippet:string;source:WebHitSource;doi?:string;year?:number;authors?:string;pdfUrl?:string;citations?:number;excerpt?:string }
 export interface WebSearchResult { hits:WebHit[];sources:string[];errors:Array<{source:string;message:string}> }
+export const ACADEMIC_SOURCES = ['crossref', 'openalex', 'semantic_scholar', 'arxiv', 'pubmed'] as const
+export type AcademicSource = typeof ACADEMIC_SOURCES[number]
+export interface AcademicHit extends WebHit {
+  id: string
+  providers: AcademicSource[]
+  venue?: string
+}
+export interface AcademicSearchResult {
+  hits: AcademicHit[]
+  errors: WebSearchResult['errors']
+}
+export interface AcademicCollectOutcome { id: string; paperId?: number; existing?: boolean; error?: string }
+export type AcademicCollectRecord = Pick<AcademicHit, 'id' | 'title'> &
+  Partial<Pick<AcademicHit, 'url' | 'doi' | 'authors' | 'venue' | 'snippet' | 'year'>>
 /** List view of a stored snapshot (without the markdown body). */
 export interface WebSnapshotInfo { id:number;url:string;finalUrl:string;title:string;excerpt:string;kind:'html'|'pdf';fetchedAt:string;contentHash:string;bytes:number }
 /** A read web page as returned to the renderer (temp file paths stay in the main process). */

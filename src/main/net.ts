@@ -25,7 +25,7 @@ export function applyProxySettings():void {
   const proxyUrl=(getSettings().proxyUrl??'').trim()
   if(appliedProxy===proxyUrl)return
   appliedProxy=proxyUrl
-  const config=proxyUrl?{proxyUrl}:{mode:'system' as const}
+  const config: Electron.ProxyConfig=proxyUrl?{proxyRules:proxyUrl}:{mode:'system'}
   for(const ses of [session.defaultSession,session.fromPartition(BROWSER_PARTITION)])ses.setProxy(config).catch(()=>{})
 }
 
@@ -140,4 +140,46 @@ export function decodeBuffer(buffer:Buffer,contentType:string):string {
 export async function fetchText(url:string,options:NetFetchOptions={}):Promise<{url:string;text:string;contentType:string;buffer:Buffer}> {
   const response=await netFetch(url,options)
   return {url:response.url,text:decodeBuffer(response.buffer,response.contentType),contentType:response.contentType,buffer:response.buffer}
+}
+
+// These application-owned HTTPS routes carry public search parameters only. Chromium resolves
+// their domains through its normal proxy stack, which may use synthetic DNS addresses.
+const ACADEMIC_ENDPOINTS = {
+  crossref: 'https://api.crossref.org/works',
+  openalex: 'https://api.openalex.org/works',
+  arxiv: 'https://export.arxiv.org/api/query',
+  semanticScholar: 'https://api.semanticscholar.org/graph/v1/paper/search',
+  pubmedSearch: 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi',
+  pubmedSummary: 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi'
+} as const
+
+export async function fetchAcademicEndpoint(
+  endpoint: keyof typeof ACADEMIC_ENDPOINTS, params: Record<string, string>, options: { signal?: AbortSignal; timeoutMs?: number } = {}
+): Promise<string> {
+  if (!webEnabled()) throw new NetworkError('blocked', '联网已在设置中关闭')
+  const url = new URL(ACADEMIC_ENDPOINTS[endpoint])
+  url.search = new URLSearchParams(params).toString()
+  applyProxySettings()
+  const release = await acquireSlot()
+  const timeoutMs = options.timeoutMs ?? 15000
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  try {
+    const response = await net.fetch(url.href, { method: 'GET', credentials: 'omit', redirect: 'manual', signal,
+      headers: { Accept: 'application/json, application/atom+xml, application/xml;q=0.9', 'User-Agent': USER_AGENT } })
+    const final = response.url ? new URL(response.url) : url
+    if (response.redirected || response.status >= 300 && response.status < 400 || final.origin !== url.origin || final.pathname !== url.pathname) {
+      await response.body?.cancel().catch(() => {})
+      throw new NetworkError('blocked', '学术接口返回重定向，已停止请求', response.status)
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
+      throw new NetworkError('http', describeStatus(response.status), response.status)
+    }
+    return decodeBuffer(await readBody(response, 4 * 1024 * 1024), response.headers.get('content-type') ?? '')
+  } catch (error) {
+    if (error instanceof NetworkError) throw error
+    if (options.signal?.aborted) throw new NetworkError('aborted', '请求已取消')
+    throw toNetworkError(error, timeoutMs)
+  } finally { release() }
 }

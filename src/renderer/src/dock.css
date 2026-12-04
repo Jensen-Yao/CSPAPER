@@ -1,0 +1,57 @@
+.dock-toolbar { flex:none;display:flex;gap:10px;align-items:center;padding:7px 18px;background:var(--accent-soft,#e6f1ff);color:var(--text);border-bottom:1px solid var(--border) }
+.dock-toolbar strong { font-size:13px }
+.dock-toolbar span { color:var(--text-dim);font-size:12px;flex:1;min-width:0 }
+.dock-toolbar button,.dock-grip { background:var(--bg);color:var(--text);border:1px solid var(--border-lit,var(--border));border-radius:6px;padding:4px 9px;font:inherit }
+.dock-toolbar .dock-done { background:var(--accent);color:white;border-color:transparent }
+.dock-layout { min-width:0;min-height:0 }
+.dock-editing>[data-panel],.dock-editing>.rh-main>[data-panel],.dock-editing>.rh-side>[data-panel] { position:relative;outline:1px dashed color-mix(in srgb,var(--accent) 32%,transparent);outline-offset:-1px }
+.dock-grip { position:absolute;z-index:12;left:6px;top:5px;display:inline-flex;align-items:center;gap:6px;min-height:26px;max-width:calc(100% - 12px);cursor:grab;background:var(--bg);box-shadow:0 2px 8px #193e701a;white-space:nowrap;font-size:12px;touch-action:none }
+.dock-dots { font:18px/1 system-ui;color:var(--accent) }
+.dock-grip:active {cursor:grabbing}
+.dock-grip:focus-visible,.dock-hsplit:focus-visible { outline:2px solid var(--accent);outline-offset:1px }
+[data-dock-target]::after {content:'';position:absolute;z-index:11;pointer-events:none;background:color-mix(in srgb,var(--accent) 12%,transparent);border:2px solid var(--accent);border-radius:6px}
+[data-dock-target=left]::after {inset:0 50% 0 0}
+[data-dock-target=right]::after {inset:0 0 0 50%}
+[data-dock-target=top]::after {inset:0 0 50%}
+[data-dock-target=bottom]::after {inset:50% 0 0}
+.dock-empty {min-height:70px;display:grid;place-items:center;border:1px dashed var(--accent);color:var(--text-dim)}
+.dock-live {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.dock-layout.dock-stacked {display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,var(--dock-first)) 6px minmax(0,var(--dock-second));gap:0}
+.dock-stacked>[data-panel] {min-height:0;max-height:none;width:100%!important;max-width:100%!important;overflow:auto;box-sizing:border-box}
+.dock-hsplit {touch-action:none;cursor:row-resize;background:var(--border);border-block:2px solid var(--bg);z-index:8}
+.dock-hsplit:hover,.dock-hsplit:focus {background:var(--accent)}
+.dock-lib,.dock-reading-stage,.dock-chat-body,.dock-ref {display:flex;min-width:0;min-height:0}
+.dock-reading-stage,.dock-chat-body {flex:1;overflow:hidden}
+.dock-lib {flex:none}
+.dock-ref {flex:none}
+.dock-stacked>.dock-lib>.library,.dock-stacked>.side-wrap>.side,.dock-stacked>.dock-ref>.ref-viewer {width:100%!important;max-width:none!important}
+.dock-editing .dock-reading-stage>.reader-surface,.dock-editing>.wb-side,.dock-editing>.wb-center,.dock-editing>.workspace,.dock-editing>.dock-lib {padding-top:34px;box-sizing:border-box}
+.dock-editing.wb-today-grid>.wb-today-card,.dock-editing .rh-card[data-panel],.dock-editing.projects-layout>[data-panel],.dock-editing.ws-discovery-body>[data-panel] {padding-top:36px}
+.dock-editing [data-panel]>.dock-grip {writing-mode:horizontal-tb}
+@media (min-width:901px) {
+  .ws-discovery-body[data-dock-reversed=true] {grid-template-columns:minmax(310px,29%) minmax(0,1fr)}
+  .ws-discovery-body[data-dock-reversed=true] .ws-platforms {border-left:0;border-right:1px solid var(--border);padding-left:0;padding-right:14px}
+}
+@media (min-width:1001px) { .projects-layout[data-dock-reversed=true] {grid-template-columns:minmax(0,1fr) minmax(148px,21%)} }
+@media (max-width:1150px) { .paper-workspace:has(.main-win:not(.pane-hidden))>.dock-lib>.library {max-width:22vw} }
+@media (max-width:700px) { .dock-toolbar>span {display:none}.dock-toolbar>strong{flex:1} }
+
+.dock-paper-detail,.dock-history {display:flex;min-height:0;flex:none}
+.dock-stacked>.dock-paper-detail>* {width:100%;max-width:none}
+.dock-stacked>.dock-history>.chat-conversations {width:100%;flex:1;min-height:0}
+.dock-stacked>.cmp-cell-panel {position:relative;inset:auto;max-width:100%}
+.dock-notes {flex:1;display:flex;flex-direction:column;min-height:0;overflow:auto}
+.dock-editing>.standalone-notes,.dock-editing>.note-list,.dock-editing>.st2-panel,.dock-editing>.st2-card,.dock-editing>.dock-chat-body,.dock-editing>.dock-history,.dock-editing>.dock-paper-detail,.dock-editing>.libhome {padding-top:36px}
+
+.dock-settings {flex:1;display:flex;overflow:hidden}
+.dock-settings>.set-main,.dock-notes>.note-list {min-width:0}
+.dock-editing.dock-settings>[data-panel] {padding-top:35px}
+.dock-stacked .ref-viewer,.dock-stacked>.dock-paper-detail>* {flex:1}
+.dock-editing.wb-today-grid>.wb-today-run-status {min-height:70px}
+.dock-layout.ws-discovery-body.dock-stacked {height:min(720px,66vh)}
+@media (max-width:900px) { .dock-notes .standalone-notes {max-height:40vh;overflow:auto} }
+
+.dock-layout.dock-stacked.pane-hidden,.dock-layout.dock-stacked.ws-hidden {display:none!important}
+.dock-stacked .dock-reading-stage {padding-top:0}
+
+.tabbar .tab button.x {border:0;background:transparent;color:inherit;font:inherit;padding:0 2px}

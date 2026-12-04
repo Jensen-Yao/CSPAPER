@@ -9,6 +9,7 @@ import { ResearchProjects } from '../research-projects'
 import { ResearchCalendar } from '../research-calendar'
 import { taskInputOf } from '../../shared/projects'
 import { calendarInputSchema } from '../../shared/calendar'
+import { BRAND_BLUE } from '../../shared/theme'
 import type { ToolResult } from '../../shared/tools'
 import type { ToolContext, ToolRegistry } from './registry'
 
@@ -20,7 +21,7 @@ function ok(data:unknown,summary:string,extra:Partial<ToolResult>={}):ToolResult
 export function ensureDefaultProject(workspaceId:string) {
   const projects=new ResearchProjects(getDb())
   const existing=projects.listProjects(workspaceId).find(project=>project.status==='active')??projects.listProjects(workspaceId)[0]
-  return existing??projects.saveProject(workspaceId,{name:DEFAULT_PROJECT_NAME,description:'Work 智能体默认归档项目',color:'#9e3b2f',status:'active',dueDate:null})
+  return existing??projects.saveProject(workspaceId,{name:DEFAULT_PROJECT_NAME,description:'Work 智能体默认归档项目',color:BRAND_BLUE,status:'active',dueDate:null})
 }
 
 export function registerPlatformTools(registry:ToolRegistry,hooks:PlatformToolHooks):void {
@@ -71,7 +72,7 @@ export function registerPlatformTools(registry:ToolRegistry,hooks:PlatformToolHo
   })
   registry.register({
     definition:{name:'project.create',version:1,title:'创建项目',description:'创建研究项目，用于归档任务、文献与日程。',risk:'reversible_write',defaultPermission:'auto',inputSchema:{type:'object'},canCancel:true},
-    schema:z.object({name:z.string().trim().min(1).max(120),description:z.string().max(2000).default(''),color:z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#9e3b2f'),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null)}),
+    schema:z.object({name:z.string().trim().min(1).max(120),description:z.string().max(2000).default(''),color:z.string().regex(/^#[0-9a-fA-F]{6}$/).default(BRAND_BLUE),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null)}),
     execute:async(ctx,args)=>{
       const project=new ResearchProjects(getDb()).saveProject(ctx.workspaceId,{name:args.name,description:args.description,color:args.color,status:'active',dueDate:args.dueDate})
       return ok({projectId:project.id,name:project.name},`已创建项目「${project.name}」`,{changes:[{entity:'project',entityId:String(project.id),action:'create',after:{name:project.name},reversible:true}]})
@@ -92,24 +93,25 @@ export function registerPlatformTools(registry:ToolRegistry,hooks:PlatformToolHo
     execute:async(ctx,args)=>{
       const db=getDb()
       let id=args.noteId
-      const before=id?db.prepare('SELECT title, body_md FROM standalone_notes WHERE id=?').get(id) as {title:string;body_md:string}|undefined:undefined
+      const before=id?db.prepare('SELECT title, body_md FROM standalone_notes WHERE id=? AND library_root=(SELECT normalized_root FROM workspaces WHERE id=?)').get(id,ctx.workspaceId) as {title:string;body_md:string}|undefined:undefined
+      if(id&&!before)throw new Error('笔记不属于当前文库')
       if(before)db.prepare("UPDATE standalone_notes SET title=?, body_md=?, updated_at=datetime('now','localtime') WHERE id=?").run(args.title,args.body,id)
-      else id=Number(db.prepare('INSERT INTO standalone_notes(title, body_md) VALUES(?,?)').run(args.title,args.body).lastInsertRowid)
-      return ok({noteId:id,title:args.title,chars:args.body.length},before?`已更新独立笔记「${args.title}」`:`已保存独立笔记「${args.title}」`,{artifacts:[ctx.repository.addArtifact({id:'art_'+randomUUID(),runId:ctx.runId,kind:'note',entityId:`standalone-${id}`,title:args.title,uri:`cspaper://note/${id}`})],changes:[{entity:'note',entityId:`standalone-${id}`,action:before?'update':'create',before,after:{title:args.title,chars:args.body.length},reversible:true}]})
+      else id=Number(db.prepare('INSERT INTO standalone_notes(title, body_md,library_root) VALUES(?,?,(SELECT normalized_root FROM workspaces WHERE id=?))').run(args.title,args.body,ctx.workspaceId).lastInsertRowid)
+      return ok({noteId:id,title:args.title,chars:args.body.length},before?`已更新独立笔记「${args.title}」`:`已保存独立笔记「${args.title}」`,{artifacts:[ctx.repository.addArtifact({id:'art_'+randomUUID(),runId:ctx.runId,kind:'note',entityId:`standalone-${id}`,title:args.title,uri:`cspaper://note/${id}`})],changes:[{entity:'note',entityId:`standalone-${id}`,action:before?'update':'create',before,after:{title:args.title,body_md:args.body},reversible:true}]})
     }
   })
   registry.register({
     definition:{name:'standalone_note.read',version:1,title:'读取独立笔记',description:'按 id 读取独立笔记，或按关键词检索独立笔记标题与正文。',risk:'read',defaultPermission:'auto',inputSchema:{type:'object'},canCancel:true},
     schema:z.object({noteId:z.number().int().positive().optional(),query:z.string().trim().max(200).optional(),limit:z.number().int().min(1).max(20).default(10)}),
-    execute:async(_ctx,args)=>{
+    execute:async(ctx,args)=>{
       const db=getDb()
       if(args.noteId) {
-        const note=db.prepare('SELECT id, title, body_md, updated_at FROM standalone_notes WHERE id=?').get(args.noteId) as {id:number;title:string;body_md:string;updated_at:string}|undefined
+        const note=db.prepare('SELECT id, title, body_md, updated_at FROM standalone_notes WHERE id=? AND library_root=(SELECT normalized_root FROM workspaces WHERE id=?)').get(args.noteId,ctx.workspaceId) as {id:number;title:string;body_md:string;updated_at:string}|undefined
         if(!note)throw new Error(`独立笔记 #${args.noteId} 不存在`)
         return ok({id:note.id,title:note.title,updatedAt:note.updated_at,body:note.body_md.slice(0,30000)},`已读取独立笔记「${note.title}」`)
       }
       const term=(args.query??'').trim()
-      const rows=term?db.prepare('SELECT id, title, updated_at, length(body_md) AS chars FROM standalone_notes WHERE title LIKE ? OR body_md LIKE ? ORDER BY updated_at DESC LIMIT ?').all(`%${term}%`,`%${term}%`,args.limit):db.prepare('SELECT id, title, updated_at, length(body_md) AS chars FROM standalone_notes ORDER BY updated_at DESC LIMIT ?').all(args.limit)
+      const rows=term?db.prepare('SELECT id, title, updated_at, length(body_md) AS chars FROM standalone_notes WHERE library_root=(SELECT normalized_root FROM workspaces WHERE id=?) AND (title LIKE ? OR body_md LIKE ?) ORDER BY updated_at DESC LIMIT ?').all(ctx.workspaceId,`%${term}%`,`%${term}%`,args.limit):db.prepare('SELECT id, title, updated_at, length(body_md) AS chars FROM standalone_notes WHERE library_root=(SELECT normalized_root FROM workspaces WHERE id=?) ORDER BY updated_at DESC LIMIT ?').all(ctx.workspaceId,args.limit)
       return ok({notes:rows},rows.length?`${rows.length} 篇独立笔记`:'没有匹配的独立笔记')
     }
   })

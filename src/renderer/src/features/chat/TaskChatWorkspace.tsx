@@ -14,7 +14,7 @@ export default function TaskChatWorkspace({conversationId}:{conversationId:strin
   return <ChatWorkspace layout="task">
     {details&&<RunPanel events={details.events} run={view.run}/>}
     <MessageList messages={view.messages} runs={view.runs} jumpFor={()=>(slug,page,snippet,probe,source)=>{
-      dispatchWorkspaceAction({kind:'citation',slug,page,snippet,probe,documentVersion:source?.documentVersion})
+      dispatchWorkspaceAction({kind:'citation',paperId:source?.paperId,slug,page,snippet,probe,documentVersion:source?.documentVersion})
     }} conversationId={conversationId} running={!!view.run&&!isTerminalRunStatus(view.run.status)} status={view.run?.status} hasMore={view.hasMore} onLoadOlder={store.loadOlder} loading={view.loading}/>
     {view.error&&<div className="chat-message-error" role="alert">{view.error}</div>}
   </ChatWorkspace>

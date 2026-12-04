@@ -6,7 +6,13 @@ export interface ModelCaps {
   caps?:Array<'json'|'websearch'|'system'>
   toolCalling?:boolean
 }
+export type ApiFormat = 'openai-chat'|'anthropic-messages'
+export function apiFormatOf(profile:{apiFormat?:ApiFormat;apiBase?:string;provider?:string}):ApiFormat {
+  if (profile.apiFormat) return profile.apiFormat
+  return profile.provider==='deepseek-messages' || /^https:\/\/api\.deepseek\.com\/anthropic(?:\/v1)?\/?$/.test(profile.apiBase??'') ? 'anthropic-messages' : 'openai-chat'
+}
 export interface ProviderProfile {
+  apiFormat?:ApiFormat
   id?:string
   provider:string
   apiBase:string

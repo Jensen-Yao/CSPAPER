@@ -1,3 +1,5 @@
+import { DockLayout, LayoutToggle } from './DockLayout'
+import { apiFormatOf, modelBindingOptions, type ApiFormat, type ProviderProfile } from '../../shared/settings-models'
 import { useEffect, useRef, useState } from 'react'
 import type { ScriptInfo, Settings, StyleInfo } from './types'
 import { ALL_PROVIDERS, PROVIDER_GROUPS, type ProviderPreset } from './providers'
@@ -7,6 +9,7 @@ import { useDialog } from './Dialog'
 
 interface Props {
   settings: Settings
+  initialSection?: Sec
   indexed: { papers: number; indexed: number; chunks: number }
   indexInfo: { done: number; total: number; phase: string; current?: string } | null
   onSave: (patch: Partial<Settings>) => Promise<Settings>
@@ -46,7 +49,7 @@ const NAV: Array<{ id: Sec; icon: JSX.Element; label: string }> = [
 
 const THINKING_LABEL: Record<string, string> = { default: '默认', off: '关闭', low: '低', medium: '中', high: '高' }
 
-export default function SettingsDialog({ settings, indexed, indexInfo, onSave, onRescanned, onClose }: Props): JSX.Element {
+export default function SettingsDialog({ settings, initialSection = 'appear', indexed, indexInfo, onSave, onRescanned, onClose }: Props): JSX.Element {
   const dlg = useDialog()
   const [form, setForm] = useState<Settings>(settings)
   const [profiles, setProfiles] = useState<NonNullable<Settings['profiles']>>(
@@ -62,12 +65,13 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
             }
           ]
   )
-  const [sec, setSec] = useState<Sec>('appear')
+  const [sec, setSec] = useState<Sec>(initialSection)
   const [showPicker, setShowPicker] = useState(false)
   // 模型页子视图：'list' = 供应商列表；数字 = 编辑第 N 个配置
   const [modelTab, setModelTab] = useState<'list' | number>('list')
   // 上游模型列表拉取状态（按 profile 下标）
   const [fetchState, setFetchState] = useState<Record<string, { busy: boolean; list: string[]; msg: string }>>({})
+  const [newModel,setNewModel]=useState('')
   const [pickerKw, setPickerKw] = useState('')
   const [bridgeOn, setBridgeOn] = useState(false)
   const [bridgePort, setBridgePort] = useState(24517)
@@ -75,6 +79,14 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
   const [dataDir, setDataDir] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [mobileCategory, setMobileCategory] = useState('')
+  const [mobileCategories, setMobileCategories] = useState<string[]>([])
+  useEffect(() => {
+    let active = true
+    setMobileCategory('')
+    window.api.listCategories().then(categories => { if (active) setMobileCategories(categories) }).catch(() => { if (active) setMobileCategories([]) })
+    return () => { active = false }
+  }, [form.libraryPath])
   const [llmTest, setLlmTest] = useState('')
   const [embedTest, setEmbedTest] = useState('')
   // —— 在线获取（抓取脚本）——
@@ -97,16 +109,16 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
   useEffect(() => {
     if (sec !== 'zoterosync') return
     void window.api.zoteroApiStatus().then((st) => {
-      if (st.lastSyncAt) setZotLastSync(st.lastSyncAt)
-    })
-    return window.api.onZoteroSyncDone((p) => {
+      setZotLastSync(st.lastSyncAt ?? '')
+    }).catch(() => setZotLastSync(''))
+  }, [sec, settings.libraryPath, settings.zoteroUserId])
+  useEffect(() => window.api.onZoteroSyncDone((p) => {
       setZotBusy(false)
-      setZotMsg(p.ok ? `✓ 同步完成：拉取 ${p.fetched ?? 0} 条，导入 ${p.imported ?? 0}，跳过 ${p.skipped ?? 0}，失败 ${p.failed ?? 0}` : `✗ ${p.error ?? '同步失败'}`)
+      setZotMsg(p.ok ? `同步完成 · 保存 ${p.imported ?? 0} 条 · 跳过 ${p.skipped ?? 0} 条${p.preserved ? ` · ${p.preserved} 篇保留本地修改` : ''}` : `已保存 ${p.imported ?? 0} 条 · ${p.error ?? '同步失败'}`)
       void window.api.zoteroApiStatus().then((st) => {
-        if (st.lastSyncAt) setZotLastSync(st.lastSyncAt)
-      })
-    })
-  }, [sec])
+        setZotLastSync(st.lastSyncAt ?? '')
+      }).catch(() => setZotLastSync(''))
+  }), [])
   const verifyZotero = async (): Promise<void> => {
     setZotBusy(true)
     setZotMsg('验证中…')
@@ -124,6 +136,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
     setZotBusy(true)
     setZotMsg(mode === 'full' ? '正在全量同步…' : '正在增量同步…')
     try {
+      await onSave({zoteroUserId:form.zoteroUserId,zoteroApiKey:form.zoteroApiKey})
       await window.api.zoteroApiSync(mode)
     } catch (error) {
       setZotBusy(false)
@@ -311,19 +324,19 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
     }
   }
 
-  const testLlm = async (): Promise<void> => {
+  const activeProvider=profiles.find(p=>p.id===form.modelBindingId?.split(':')[0]) ?? profiles.find(p=>p.models.includes(form.model)) ?? profiles[0]
+  const testLlm = async (profile=activeProvider,model?:string): Promise<void> => {
     setBusy(true);setLlmTest('测试中…')
     try {
-      const active = profiles.find((p) => p.models.includes(form.model)) ?? profiles[0]
+      const active=profile
       const over = active
         ? {
-            provider: active.provider,
+            provider: active.provider,apiFormat:apiFormatOf(active),
             apiBase: active.apiBase,
             apiKey: active.apiKey,
-            model: active.models.includes(form.model) ? form.model : (active.models[0] ?? form.model)
+            model:model??(active.models.includes(form.model) ? form.model : active.models[0])
           }
         : { provider: form.provider, apiBase: form.apiBase, apiKey: form.apiKey, model: form.model }
-      await onSave({ ...form, profiles })
       const r = await window.api.testLLM(over)
       if (r.ok) {
         const bal = r.balance ? `，余额 ${r.balance.currency === 'CNY' ? '¥' : r.balance.currency + ' '}${r.balance.amount}` : ''
@@ -367,7 +380,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
   const save = async (): Promise<void> => {
     setBusy(true)
     try {
-      const active = profiles.find((p) => p.models.includes(form.model)) ?? profiles[0]
+      const active=activeProvider
       await onSave({
         ...form,
         profiles,
@@ -395,23 +408,26 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
       saveProfiles(next)
       return next
     })
-    set({ provider: preset.id, apiBase: preset.base, model: preset.models[0] ?? form.model })
+    setModelTab(profiles.length)
+    setNewModel('');setLlmTest('')
     setShowPicker(false)
     setPickerKw('')
   }
 
-  const themeCard = (id: Settings['theme'], label: string, preview: JSX.Element): JSX.Element => (
-    <div className={`theme-card ${form.theme === id ? 'on' : ''}`} onClick={() => void pickTheme(id)}>
-      <div className="theme-thumb">{preview}</div>
-      <div className="theme-label">{label}</div>
-    </div>
+  const themeCard = (id: Settings['theme'], label: string): JSX.Element => (
+    <label className={`theme-card ${form.theme === id ? 'on' : ''}`}>
+      <input type="radio" name="appearance-theme" checked={form.theme === id} onChange={() => void pickTheme(id)} />
+      <span className={`theme-thumb tt-${id}`} aria-hidden="true"><span className="tt-side" /><span className="tt-main" /></span>
+      <span className="theme-label">{label}</span>
+      <span className="theme-check" aria-hidden="true"><Icon.Check size={13} /></span>
+    </label>
   )
 
   const exportMobile = async (): Promise<void> => {
     setBusy(true)
     try {
-      const r = await window.api.exportMobilePack()
-      if (r) setMsg(`已导出 ${r.papers} 篇 · ${Math.round(r.bytes / 1024)} KB`)
+      const r = await window.api.exportMobilePack(mobileCategory || undefined)
+      if (r) setMsg(`已导出 ${r.papers} 篇 · ${fmtSize(r.bytes)}${r.omitted ? ` · ${r.omitted} 篇未打包，可按分类分批导出` : ''}`)
     } catch(error) {
       setMsg(`✗ 移动端数据包导出失败：${String(error).slice(0,120)}`)
     } finally {
@@ -439,7 +455,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
     try {
       const r = await window.api.mergeMobileNotes()
       if (r) {
-        setMsg(`已合并：标注 ${r.mergedHighlights} 条 · 状态 ${r.mergedStatus} 项`)
+        setMsg(`已合并：新增标注 ${r.mergedHighlights} 条 · 笔记 ${r.mergedNotes} 篇 · 阅读位置 ${r.mergedProgress} 篇${r.conflicts.length ? ` · 保留桌面版本 ${r.conflicts.length} 项` : ''}`)
         onRescanned()
       }
     } catch(error) {
@@ -452,7 +468,8 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
   return (
     <div className="modal-mask" onMouseDown={closeAndSave}>
       <div className="modal set-modal" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="set-side">
+        <DockLayout group="settings" className="dock-settings" paired>
+        <div data-panel="sections" data-label="设置导航" className="set-side">
           <div className="set-brand">设置</div>
           {NAV.map((n) => (
             <button key={n.id} className={`set-nav-item ${sec === n.id ? 'on' : ''}`} onClick={() => setSec(n.id)}>
@@ -466,9 +483,10 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
           </div>
         </div>
 
-        <div className="set-main">
+        <div data-panel="settings" data-label="设置内容" className="set-main">
           <div className="modal-head">
             <h2>{NAV.find((n) => n.id === sec)?.label ?? '设置'}</h2>
+            <LayoutToggle/>
             <button className="modal-x" title="关闭（自动保存）" onClick={closeAndSave}>
               ✕
             </button>
@@ -476,11 +494,11 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
           <div className="modal-scroll">
             {sec === 'appear' && (
               <div className="section">
-                <div className="section-title">主题</div>
-                <div className="theme-row">
-                  {themeCard('system', '跟随系统', <div className="tt tt-split"><div className="tt-side" /><div className="tt-main" /></div>)}
-                  {themeCard('light', '浅色', <div className="tt tt-light"><div className="tt-side" /><div className="tt-main" /></div>)}
-                  {themeCard('dark', '深色', <div className="tt tt-dark"><div className="tt-side" /><div className="tt-main" /></div>)}
+                <div className="section-title" id="appearance-theme-label">主题</div>
+                <div className="theme-row" role="radiogroup" aria-labelledby="appearance-theme-label">
+                  {themeCard('light', '蓝白（浅色）')}
+                  {themeCard('dark', '深色')}
+                  {themeCard('system', '跟随系统')}
                 </div>
                 <div className="section-title" style={{ marginTop: 22 }}>翻译</div>
                 <div className="field-row">
@@ -510,18 +528,22 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                 <div className="ws-row">
                   <div style={{ flex: 1 }}>
                     <div className="ws-name">导出 .cspack 数据包</div>
-                    <div className="hint">手机 APK 打开即读：PDF、分类、状态、高亮全带走。</div>
+                    <div className="hint">单包最多 300 篇、96 MB。可按分类分批导出 PDF、笔记和阅读记录。</div>
                   </div>
-                  <button className="btn ghost" onClick={() => void exportMobile()}>
+                  <select aria-label="导出范围" value={mobileCategory} onChange={event => setMobileCategory(event.target.value)} disabled={busy}>
+                    <option value="">当前文库</option>
+                    {mobileCategories.map(category => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                  <button className="btn ghost" disabled={busy} onClick={() => void exportMobile()}>
                     导出…
                   </button>
                 </div>
                 <div className="ws-row">
                   <div style={{ flex: 1 }}>
                     <div className="ws-name">合并手机端阅读数据</div>
-                    <div className="hint">把手机上的划词标注与阅读状态合并回桌面端。</div>
+                    <div className="hint">先预览手机标注、笔记、阅读位置、状态、时长和冲突，再合并。</div>
                   </div>
-                  <button className="btn ghost" onClick={() => void mergeMobile()}>
+                  <button className="btn ghost" disabled={busy} onClick={() => void mergeMobile()}>
                     合并…
                   </button>
                 </div>
@@ -745,10 +767,10 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                 {/* 供应商列表（对标 Codex 式设置：一行一供应商，状态点 + 模型数 + 启用徽标） */}
                 <div className="prov-list">
                   {profiles.map((pf, i) => {
-                    const isActive = pf.models.includes(form.model)
+                    const isActive = pf.id===activeProvider?.id
                     const preset = ALL_PROVIDERS.find((p) => p.id === pf.provider)
                     return (
-                      <button key={i} className={`prov-row ${isActive ? 'active' : ''}`} onClick={() => setModelTab(i)}>
+                      <button key={i} className={`prov-row ${isActive ? 'active' : ''}`} onClick={() => {setModelTab(i);setNewModel('');setLlmTest('')}}>
                         <span className="pv-avatar" style={{ background: preset?.color ?? 'var(--text-dim)' }}>{preset?.logo ?? '⚙'}</span>
                         <span className="prov-name ellipsis">{preset?.name ?? pf.provider}</span>
                         <span className="prov-models ellipsis">{pf.models.slice(0, 2).join('、')}{pf.models.length > 2 ? ` +${pf.models.length - 2}` : ''}</span>
@@ -758,6 +780,16 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                     )
                   })}
                   {profiles.length === 0 && <div className="tag-empty" style={{ padding: 24 }}>还没有配置——点右上「添加供应商」，粘贴 Key 即用</div>}
+                </div>
+                <div className="field-row">
+                  {(['Paper','Work'] as const).map(surface=><label className="field grow" key={surface}>{surface} 默认模型
+                    <select aria-label={surface+' 默认模型'} value={(surface==='Paper'?form.modelBindingId:form.agentModelBindingId)??''} onChange={e=>{
+                      const choice=modelBindingOptions(profiles).find(m=>m.id===e.target.value)
+                      if(!choice)return
+                      const selected=profiles.find(p=>p.id===choice.profileId)!
+                      set(surface==='Paper'?{provider:selected.provider,apiBase:selected.apiBase,apiKey:selected.apiKey,apiFormat:apiFormatOf(selected),model:choice.model,modelBindingId:choice.id}:{agentModel:choice.model,agentModelBindingId:choice.id})
+                    }}>{modelBindingOptions(profiles).map(m=><option key={m.id} value={m.id}>{m.model} · {m.provider}</option>)}</select>
+                  </label>)}
                 </div>
                 <div className="section-title" style={{ marginTop: 18 }}>推理</div>
                 <div className="field-row">
@@ -793,9 +825,9 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
               const i = modelTab as number
               const pf = profiles[i]
               if (!pf) return null
-              const isActive = pf.models.includes(form.model)
+              const isActive = pf.id===activeProvider?.id
               const preset = ALL_PROVIDERS.find((p) => p.id === pf.provider)
-              const upd = (patch: Partial<{ provider: string; apiBase: string; apiKey: string; models: string[]; modelCaps: Record<string, import('./types').ModelCaps> }>): void =>
+              const upd = (patch: Partial<ProviderProfile>): void =>
                 setProfiles((list) => {
                   const next = list.map((x, idx) => (idx === i ? { ...x, ...patch } : x))
                   saveProfiles(next)
@@ -834,10 +866,10 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                           <div className="pv-row">
                             <div className="pv-avatar" style={{ background: preset?.color ?? 'var(--text-dim)' }}>{preset?.logo ?? '⚙'}</div>
                             <select
-                              value={guessProvider(pf.apiBase)}
+                              value={preset?.id??guessProvider(pf.apiBase)}
                               onChange={(e) => {
                                 const hit = ALL_PROVIDERS.find((x) => x.id === e.target.value)!
-                                upd(hit.id === 'custom' ? { provider: 'custom' } : { provider: hit.id, apiBase: hit.base, models: hit.models.length ? pf.models : hit.models })
+                                upd(hit.id === 'custom' ? { provider: 'custom' } : { provider: hit.id, apiBase: hit.base, apiFormat:apiFormatOf({provider:hit.id,apiBase:hit.base}),models: [...hit.models], apiKey:'' })
                               }}
                             >
                               {ALL_PROVIDERS.map((p) => (
@@ -850,48 +882,36 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                         </div>
                         <div className="field grow">
                           <label>API Base</label>
-                          <input value={pf.apiBase} onChange={(e) => upd({ apiBase: e.target.value })} />
+                          <input aria-label="API Base" value={pf.apiBase} onChange={(e) => upd({ apiBase: e.target.value })} />
                         </div>
                       </div>
                       <div className="field-row">
                       <div className="field">
+                        <label>API 格式</label><select aria-label="API 格式" value={apiFormatOf(pf)} onChange={e=>upd({apiFormat:e.target.value as ApiFormat})}><option value="openai-chat">OpenAI Chat Completions</option><option value="anthropic-messages">Anthropic Messages (/v1/messages)</option></select>
+                      </div><div className="field">
                         <label>API Key</label>
-                        <input type="password" value={pf.apiKey} onChange={(e) => upd({ apiKey: e.target.value })} placeholder="sk-…" />
+                        <input type="password" aria-label="API Key" value={pf.apiKey} onChange={(e) => upd({ apiKey: e.target.value })} placeholder="sk-…" />
                       </div>
-                      <div className="field">
-                        <label>模型（逗号分隔，或从服务端拉取）</label>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <input
-                            list={`dl-models-${pf.apiBase}`}
-                            value={pf.models.join(', ')}
-                            onChange={(e) =>
-                              upd({
-                                models: e.target.value
-                                  .split(/[,，]/)
-                                  .map((s) => s.trim())
-                                  .filter(Boolean)
-                              })
-                            }
-                            placeholder="点「拉取列表」自动填入"
-                          />
-                          <datalist id={`dl-models-${pf.apiBase}`}>
-                            {(fetchState[i]?.list ?? []).map((m) => (
-                              <option key={m} value={m} />
-                            ))}
-                          </datalist>
+                      </div>
+                      <div className="field provider-model-field">
+                        <label>模型列表</label>
+                        <div className="provider-models">{pf.models.map(name=><div key={name}><code>{name}</code><button className="btn ghost" disabled={busy||!pf.apiKey} onClick={()=>void testLlm(pf,name)}>测试模型</button><button className="btn ghost" aria-label={'移除模型 '+name} onClick={()=>upd({models:pf.models.filter(m=>m!==name)})}>移除</button></div>)}</div>
+                        <div className="provider-model-tools">
+                          <input aria-label="模型 ID" value={newModel} onChange={e=>setNewModel(e.target.value)} placeholder="模型 ID"/>
+                          <button className="btn ghost" disabled={!newModel.trim()} onClick={()=>{upd({models:[...new Set([...pf.models,newModel.trim()])]});setNewModel('')}}>添加模型</button>
                           <button
                             className="btn ghost"
                             style={{ flex: 'none', whiteSpace: 'nowrap' }}
-                            disabled={fetchState[pf.apiBase]?.busy}
+                            disabled={fetchState[pf.id!]?.busy}
                             onClick={() => {
-                              const baseKey = pf.apiBase
+                              const baseKey = pf.id!
                               setFetchState((st) => ({ ...st, [baseKey]: { busy: true, list: st[baseKey]?.list ?? [], msg: '' } }))
                               void window.api
-                                .fetchModels(pf.apiBase, pf.apiKey)
+                                .fetchModels(pf.apiBase, pf.apiKey,apiFormatOf(pf))
                                 .then((list) => {
                                   // 回调按 apiBase 重新定位当前配置（期间列表可能被增删，下标会漂移）
                                   setProfiles((cur) => {
-                                    const next = cur.map((x) => (x.apiBase === baseKey ? { ...x, models: [...new Set([...list, ...x.models])] } : x))
+                                    const next = cur.map((x) => (x.id === baseKey && x.apiBase === pf.apiBase && apiFormatOf(x)===apiFormatOf(pf) ? { ...x, models: [...new Set([...list, ...x.models])] } : x))
                                     saveProfiles(next)
                                     return next
                                   })
@@ -900,33 +920,12 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                                 .catch((e2) => setFetchState((st) => ({ ...st, [baseKey]: { busy: false, list: st[baseKey]?.list ?? [], msg: String(e2).replace(/^Error: /, '').slice(0, 90) } })))
                             }}
                           >
-                            {fetchState[pf.apiBase]?.busy ? '拉取中…' : '拉取列表'}
+                            {fetchState[pf.id!]?.busy ? '拉取中…' : '拉取列表'}
                           </button>
                         </div>
-                        {fetchState[pf.apiBase]?.msg && <div className="test-result" style={{ marginTop: 4, fontSize: 11 }}>{fetchState[pf.apiBase].msg}</div>}
+                        {fetchState[pf.id!]?.msg && <div className="test-result" style={{ marginTop: 4, fontSize: 11 }}>{fetchState[pf.id!].msg}</div>}
                       </div>
-                      </div>
-                      <div className="profile-foot">
-                        {isActive ? (
-                          <span className="active-tag">使用中</span>
-                        ) : (
-                          <span
-                            className="profile-link"
-                            onClick={() =>
-                              set({
-                                provider: pf.provider,
-                                apiBase: pf.apiBase,
-                                // 该配置没填 Key 时不覆盖现有 Key（防误清空）
-                                apiKey: pf.apiKey || form.apiKey,
-                                model: pf.models[0] ?? form.model
-                              })
-                            }
-                          >
-                            启用此配置
-                          </span>
-                        )}
-                        <span style={{ flex: 1 }} />
-                      </div>
+                      <div className="test-result" role="status">{llmTest}</div>
                 {/* 模型能力编辑器（v0.16.2）：推理等级是模型自带档位，per-model 可视化编辑 */}
                 <div className="section-title" style={{ marginTop: 20 }}>
                   模型能力 · {preset?.name ?? pf.provider}
@@ -940,7 +939,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                     const updCaps = (patch: Partial<import('./types').ModelCaps>): void => {
                       upd({ modelCaps: { ...(pf.modelCaps ?? {}), [m]: { ...caps, ...patch } } } as Parameters<typeof upd>[0])
                     }
-                    const isCur = form.model === m
+                    const isCur = isActive && form.model === m
                     return (
                       <div key={m} className={`mcaps ${isCur ? 'cur' : ''}`}>
                         <div className="mcaps-head">
@@ -1057,7 +1056,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                   className="set-input"
                   style={{ width: '100%', marginBottom: 12 }}
                   value={form.agentModel ?? ''}
-                  onChange={(e) => set({ agentModel: e.target.value })}
+                  onChange={e=>{const model=e.target.value;const profile=profiles.find(p=>p.models.includes(model));set({agentModel:model,agentModelBindingId:profile?.id?profile.id+':'+model:undefined})}}
                 >
                   <option value="">（使用对话模型：{form.model || '未配置'}）</option>
                   {(form.models ?? []).map((m) => (
@@ -1088,9 +1087,8 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
               <div className="section">
                 <div className="section-title">Zotero 云端同步（Web API）</div>
                 <div className="hint" style={{ marginBottom: 10 }}>
-                  填入 Zotero 的 userId 与 apiKey（在 zotero.org/settings/keys 创建 key，同一页面顶部可见你的 userID），
-                  即可云端全量/增量同步：条目、分类、标签、笔记、PDF 标注、附件与 CSL 题录自动入库。与「本地导入」并存。
-                  增量同步会按版本更新远端改动过的条目（本地 PDF 不重复下载）；在文献详情面板可把本地高亮一键写回 Zotero。
+                  使用 Zotero 个人文库的用户 ID 和 API Key 拉取题录、笔记、标注摘录与附件。手工修改过的内容会保留。
+                  文献详情中的「写回 Zotero 阅读笔记」需要 API Key 对个人文库有写入权限。
                 </div>
                 <div className="set-row" style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
                   <input
@@ -1117,7 +1115,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                     className="btn ghost"
                     disabled={zotBusy || !(form.zoteroUserId && form.zoteroApiKey)}
                     onClick={() => void runZoteroSync('full')}
-                    title="拉取全部条目（按 key 去重，已有条目自动跳过）"
+                    title="全量检查个人文库条目和附件"
                   >
                     立即全量同步
                   </button>
@@ -1130,6 +1128,11 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                     增量同步
                   </button>
                   <span className="hint">{zotMsg || (zotLastSync ? `上次同步：${zotLastSync}` : '')}</span>
+                </div>
+                <div className="set-row">
+                  <button className="btn ghost" onClick={() => void window.api.zoteroExportRis().then(result=>{
+                    if(result)setZotMsg(`已导出 ${result.papers} 条题录，可在 Zotero 用「文件 → 导入」打开`)
+                  }).catch(error=>setZotMsg('导出失败：'+String(error).slice(0,140)))}>导出当前文库 RIS</button>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
                   <input
@@ -1276,6 +1279,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
 
           </div>
         </div>
+        </DockLayout>
 
         {showPicker && (
           <div className="modal-mask picker-mask" onMouseDown={() => setShowPicker(false)}>
@@ -1324,7 +1328,7 @@ export default function SettingsDialog({ settings, indexed, indexInfo, onSave, o
                 })}
               </div>
               <div className="picker-foot hint">
-                点击任意服务商即自动填好 API Base 与推荐模型并设为使用中，粘贴 API Key 即可。全部走 OpenAI 兼容协议（含 Google / Ollama 官方兼容层）。
+                选择供应商后可编辑 API 地址、协议和模型，再分别指定 Paper 与 Work 的默认模型。
               </div>
             </div>
           </div>

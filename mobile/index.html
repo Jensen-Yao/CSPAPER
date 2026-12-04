@@ -2,28 +2,28 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#5b4a3a" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#17161a" media="(prefers-color-scheme: dark)">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" id="themeColor" content="#f2f6fc">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>CSPAPER Mobile</title>
+<link rel="stylesheet" href="./typefaces/fonts.css">
 <style>
-:root{--bg:#faf9f7;--bg2:#fff;--bg3:#f2f0ed;--line:#e8e5e2;--ink:#24242a;--ink2:#66615a;--accent:#5b4a3a;--accent-text:#5b4a3a;--accent2:#1558c0;--ok:#1c7a2e;--warn:#b4443c;--radius:14px;--shadow:0 2px 12px rgba(0,0,0,.06)}
-@media(prefers-color-scheme:dark){:root{--bg:#17161a;--bg2:#201f25;--bg3:#282730;--line:#33323a;--ink:#ece7e9;--ink2:#a9a4ad;--accent:#5b4a3a;--accent-text:#e3bf9b;--shadow:0 2px 12px rgba(0,0,0,.3)}}
+:root{color-scheme:light;--bg:#f2f6fc;--bg2:#fff;--bg3:#e8eff9;--line:#d5e2f3;--ink:#13233b;--ink2:#54647b;--accent:#1461d4;--accent-text:#104da9;--accent2:#1461d4;--on-accent:#fff;--ok:#167148;--warn:#a43d3d;--radius:14px;--shadow:0 2px 12px rgba(19,35,59,.05)}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#101a29;--bg2:#152235;--bg3:#1d2d44;--line:#2f4260;--ink:#e8f0ff;--ink2:#a8b8d1;--accent:#77acff;--accent-text:#a0c6ff;--accent2:#a0c6ff;--on-accent:#0b1a2f;--ok:#8bd7ae;--warn:#f5aaa5;--shadow:0 2px 12px rgba(4,13,27,.35)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overscroll-behavior-y:none}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-ui,system-ui),sans-serif;overscroll-behavior-y:none}
 button{font-family:inherit;color:inherit}
 input,select,textarea{font-family:inherit}
 ::-webkit-scrollbar{width:3px;height:3px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
 
 /* 顶栏 */
 header{position:sticky;top:0;z-index:20;background:var(--bg2);border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px}
-.logo{font-size:17px;font-weight:800;letter-spacing:.5px}.logo b{color:var(--accent-text)}
+.logo{font:800 17px var(--font-title,serif);letter-spacing:.5px}.logo b{color:var(--accent-text)}
 .sp{flex:1}
-.btn{border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:10px;min-height:40px;padding:9px 14px;font-size:13px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.btn{border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:10px;min-height:44px;padding:9px 14px;font-size:13px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
 .btn.ghost{background:transparent}
 .btn:disabled{opacity:.45}
 .btn:active{transform:scale(.97)}
@@ -39,14 +39,14 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--bg2);color:var(--ink);border-radius:99px;min-height:38px;padding:8px 13px;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center}
-.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
 .cat{margin:8px 0 4px;min-height:36px;display:flex;align-items:center;padding:7px 0;font-size:11.5px;color:var(--accent-text);font-weight:800;letter-spacing:1.5px;display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
 .cat .n{color:var(--ink2);font-weight:600;letter-spacing:0}
 .cat .chev{margin-left:auto;color:var(--ink2);font-size:12px;transition:transform .2s}
 .cat.open .chev{transform:rotate(90deg)}
 .paper{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);padding:13px 15px;margin-bottom:8px;cursor:pointer;box-shadow:var(--shadow);position:relative;overflow:hidden}
 .paper:active{transform:scale(.985)}
-.paper .t{font-size:14px;line-height:1.5;font-weight:600}
+.paper .t{font:600 14px/1.55 var(--font-title,serif)}
 .paper .m{font-size:11px;color:var(--ink2);margin-top:4px}
 .paper .sum{font-size:12px;color:var(--ink2);line-height:1.6;margin-top:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .paper .row{display:flex;align-items:center;gap:6px;margin-top:8px}
@@ -57,11 +57,11 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 .progress i{display:block;height:100%;background:var(--accent);border-radius:3px}
 .continue{background:var(--bg2);border:1px solid var(--accent-text);border-radius:var(--radius);padding:14px 15px;margin:10px 0;cursor:pointer;box-shadow:var(--shadow)}
 .continue .label{font-size:10.5px;color:var(--accent-text);font-weight:800;letter-spacing:1px;margin-bottom:6px}
-.continue .t{font-size:14px;font-weight:600;line-height:1.5}
+.continue .t{font:600 14px/1.55 var(--font-title,serif)}
 .continue .m{font-size:11.5px;color:var(--ink2);margin-top:4px}
 .drop{border:1.5px dashed var(--line);border-radius:18px;padding:44px 22px;text-align:center;margin:10px 0 20px}
 .drop .big{font-size:40px;margin-bottom:12px}
-.drop h2{font-size:18px;margin:0 0 10px}
+.drop h2{font:650 18px/1.45 var(--font-title,serif);margin:0 0 10px}
 .drop p{color:var(--ink2);font-size:13px;line-height:1.9;margin:0 0 20px}
 .hint{color:var(--ink2);font-size:11.5px;line-height:1.8;margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
 .empty{color:var(--ink2);font-size:13px;text-align:center;padding:30px 0}
@@ -69,7 +69,7 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 /* 阅读器 */
 #reader{position:fixed;inset:0;background:var(--bg);z-index:50;display:none;flex-direction:column}
 #reader.open{display:flex}
-#reader header .title{flex:1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+#reader header .title{flex:1;font:600 13px var(--font-title,serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rtools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;background:var(--bg2);border-bottom:1px solid var(--line)}
 .rtools .chip{flex:none}
 #pages{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 10px 90px;position:relative}
@@ -79,7 +79,7 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 .pg .tl{position:absolute;inset:0;overflow:hidden}
 .pg .tl span{position:absolute;color:transparent}
 .bil{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 13px;margin:0 auto 12px;max-width:640px}
-.bil .src{font-size:11.5px;color:var(--ink2);line-height:1.65}
+.bil .src{font:400 12px/1.7 var(--font-quote,serif);color:var(--ink2)}
 .bil .dst{font-size:12.5px;line-height:1.75;margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)}
 #hlbar{position:fixed;z-index:70;background:var(--ink);color:var(--bg);border-radius:99px;padding:7px 8px 7px 14px;font-size:12.5px;display:none;box-shadow:0 4px 16px rgba(0,0,0,.35);align-items:center;gap:8px}
 #hlbar button{border:0;background:var(--bg);color:var(--ink);border-radius:99px;padding:5px 11px;font-size:12px;cursor:pointer}
@@ -101,7 +101,9 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 .qa-msg{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 13px;font-size:12.5px;line-height:1.7;margin-bottom:8px}
 .qa-msg.user{background:rgba(21,88,192,.08)}
 .hl-item{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 13px;margin-bottom:8px;cursor:pointer;position:relative}
-.hl-item .p{font-size:10.5px;color:var(--ink2);margin-bottom:4px}
+.hl-item .p{display:block;font-size:10.5px;color:var(--ink2);margin-bottom:4px}
+.excerpt{font:400 14px/1.65 var(--font-quote,serif);overflow-wrap:anywhere}
+.hl-item .excerpt{display:block;white-space:normal}
 .hl-item .x{position:absolute;top:8px;right:8px;border:0;background:none;color:var(--warn);font-size:16px;cursor:pointer;padding:4px}
 .thumb-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .thumb{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px;cursor:pointer;text-align:center}
@@ -118,6 +120,48 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 .toast.show{opacity:1}
 .fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 74px);width:44px;height:44px;border-radius:50%;background:var(--accent);color:#fff;border:0;font-size:20px;box-shadow:0 4px 16px rgba(0,0,0,.3);z-index:60;cursor:pointer;display:none}
 .fab.show{display:block}
+body.reader-open{overflow:hidden}
+.stats-row{margin:12px 0 10px}
+.stat{border:0;background:transparent;padding:2px 8px 2px 0;display:flex;gap:4px;align-items:baseline}
+.rtools{display:flex;flex-wrap:nowrap;justify-content:space-between;gap:4px;padding:5px 10px}
+.rtools .chip,.rtools .btn{min-height:44px;min-width:44px;padding:6px 10px}
+#reader header{gap:8px;padding-inline:10px}
+#rTitle{min-width:0}
+#reader .page-position{min-width:80px;flex:1}
+#navBar{gap:6px}
+#navBar .btn{min-height:44px;padding:6px 10px}
+#pages canvas{margin:0;border-radius:3px}
+.pageno{position:absolute;bottom:2px;right:5px;margin:0;background:var(--bg2);padding:1px 4px;border-radius:4px;pointer-events:none}
+.pg .tl{line-height:1;text-align:initial;transform-origin:0 0;text-size-adjust:none;isolation:isolate;z-index:2}
+.pg .tl :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
+.pg .tl ::selection{background:rgba(21,88,192,.3)}
+.qa-msg,.sheet p,.paper .t{overflow-wrap:anywhere}
+.qa-msg,.bil .dst{white-space:pre-wrap}
+input::placeholder,textarea::placeholder{color:var(--ink2);opacity:1}
+@media (max-width:380px){.rtools{padding-inline:6px}#navBar .btn{padding-inline:7px}}
+.hl-overlay{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+.hl-overlay i{position:absolute;background:rgba(255,204,37,.38);mix-blend-mode:multiply}
+.sheet{display:none;width:100%;max-width:680px;max-height:min(78dvh,640px);margin:auto auto 0;color:var(--ink);border:1px solid var(--line)}
+.sheet[open]{display:block}
+.sheet::backdrop{background:rgba(0,0,0,.45)}
+.sheet-close{float:right;min-width:44px;margin:0 0 6px 8px}
+.sheet h3{padding-top:10px}
+.sheet-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sheet-actions button{justify-content:flex-start;white-space:normal;min-height:44px}
+.library-row{width:100%;display:block;text-align:left;color:var(--ink);font:inherit}
+.library-row .badge{display:inline-block}
+.cat{background:none;border:0;width:100%;text-align:left;min-height:44px}
+.live-status{min-height:1em}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+@media (hover:hover){
+  .btn:not(.primary):not(:disabled):hover,.chip:not(.on):hover,.paper:hover,.cat:hover,.thumb:hover{border-color:var(--accent2);background:var(--bg3)}
+}
+.btn:active,.chip:active,.paper:active{filter:brightness(.94)}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .btn,.paper,.cat .chev,.toast{transition:none}
+  .btn:active,.paper:active{transform:none}
+}
 </style>
 </head>
 <body>
@@ -131,31 +175,23 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 
 <main id="home">
   <div class="drop" id="drop">
-    <div class="big">📚</div>
     <h2>把文献库装进手机</h2>
-    <p>电脑版 CSPAPER → 文件 → 导出移动端数据包（.cspack），发送到手机后在此打开。分类、状态、划词高亮完整迁移，数据包在手机上持久保存，下次启动无需重复导入。</p>
+    <p>在电脑的「文件」菜单导出移动端数据包，再在此打开。导入后可离线阅读，笔记和标注可导出回电脑。</p>
     <button class="btn primary" id="openBtn2">选择 .cspack 文件</button>
-    <div class="hint">支持：离线 PDF 阅读 · 阅读进度记忆 · 划词翻译 · 全文逐段对照 · 文内搜索 · 缩略图导航 · 专注计时 · 单篇笔记 · AI 问答与小结 · 阅读数据导出回传。</div>
   </div>
 </main>
 
 <div id="reader">
   <header>
-    <button class="btn" id="backBtn">←</button>
+    <button class="btn" id="backBtn" aria-label="返回文献库">←</button>
     <div class="title" id="rTitle"></div>
     <button class="btn" id="statusBtn">未读</button>
   </header>
   <div class="rtools">
     <button class="chip" id="tocBtn">目录</button>
-    <button class="chip" id="thumbsBtn">缩略图</button>
     <button class="chip" id="searchBtn">搜索</button>
     <button class="chip" id="notesBtn">笔记</button>
-    <button class="chip" id="hlListBtn">标注</button>
-    <button class="chip" id="focusBtn">专注</button>
-    <button class="chip" id="zoomOut">A−</button>
-    <button class="chip" id="zoomIn">A+</button>
-    <button class="chip" id="bilBtn">对照</button>
-    <button class="chip" id="aiBtn">AI</button>
+    <button class="chip" id="moreBtn" aria-haspopup="dialog">工具</button>
   </div>
   <div id="pages"><div class="empty">加载中…</div></div>
   <div id="hlbar"><span id="hlText"></span> <button id="hlAdd">标注</button> <button id="hlTr">翻译</button> <button id="hlAsk">问AI</button></div>
@@ -163,27 +199,74 @@ main{max-width:760px;margin:0 auto;padding:12px 16px 110px}
 
 <div id="navBar">
   <button class="btn" id="prevBtn">上一页</button>
-  <input type="range" id="pageSlider" min="1" max="1" value="1">
+  <input type="range" id="pageSlider" class="page-position" aria-label="页码" min="1" max="1" value="1">
   <div class="info" id="navInfo">1 / 1</div>
   <button class="btn" id="nextBtn">下一页</button>
 </div>
-<button class="fab" id="fabBtn" title="回到当前页">↓</button>
 
 <input type="file" id="fileInput" accept=".cspack,.zip" style="display:none">
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div hidden>
+  <button id="thumbsBtn">缩略图</button><button id="hlListBtn">标注</button><button id="focusBtn">专注</button>
+  <button id="bilBtn">对照翻译</button><button id="aiBtn">AI 精读</button>
+</div>
 
 <script type="module">
 // ============ 基础工具 ============
 const $ = id => document.getElementById(id)
 let LIB=null, ZIPBUF=null, ZIPFILES=null, CURRENT=null, DOC=null, PAGE_COUNT=0, zoomK=1, renderSeq=0
-let bilOn=false, paperTextCache=null
+let bilOn=false, paperTextCache=null, readerTask=null, readerEpoch=0, readerAbort=null, observer=null
+let openingPack=false, notesKey='cspaper.mobile.v2'
+const renditionTasks=new Set()
 
 const NOTES_KEY='cspaper.mobile.v2'
 const AI_KEY='cspaper.mobile.ai'
-const notes=(()=>{try{const d=JSON.parse(localStorage.getItem(NOTES_KEY));if(d&&d.highlights)return d}catch{}return{highlights:[],statuses:{},summaries:{},notes:{},progress:{},readSeconds:{},lastSlug:null,lastAt:0,collapsedCats:{}}})()
-const saveNotes=()=>localStorage.setItem(NOTES_KEY,JSON.stringify(notes))
+const emptyNotes=()=>({highlights:[],removedHighlights:[],statuses:{},summaries:{},notes:{},drafts:{},progress:{},readSeconds:{},lastSlug:null,lastAt:0,collapsedCats:{},sequence:0})
+let notes=emptyNotes()
+function restoreNotes(key){
+  notesKey=key;notes=emptyNotes()
+  try{
+    const shared=BRIDGE?.readReaderState?.(key)
+    const saved=JSON.parse(shared||localStorage.getItem(key))
+    if(saved&&typeof saved==='object'&&!Array.isArray(saved))notes={...notes,...saved}
+  }catch{}
+  for(const field of ['statuses','summaries','notes','drafts','progress','readSeconds','collapsedCats']){
+    if(!notes[field]||typeof notes[field]!=='object'||Array.isArray(notes[field]))notes[field]={}
+  }
+  for(const field of ['highlights','removedHighlights'])if(!Array.isArray(notes[field]))notes[field]=[]
+}
+function saveNotes(){
+  try{
+    const data=JSON.stringify(notes)
+    if(BRIDGE?.saveReaderState){
+      if(!BRIDGE.saveReaderState(notesKey,data))throw new Error('原生阅读记录保存失败')
+    }else localStorage.setItem(notesKey,data)
+    return true
+  }
+  catch{toast('设备存储空间不足，无法保存阅读记录',4500);return false}
+}
 const toast=(msg,ms=2400)=>{const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),ms)}
 const BRIDGE=window.CSPaperAndroid??null
+const themeKey='cspaper.mobile.appearance'
+const systemTheme=matchMedia('(prefers-color-scheme: dark)')
+function appearance(){
+  try{
+    const mode=BRIDGE?.readerTheme?.()||localStorage.getItem(themeKey)
+    return ['light','dark','system'].includes(mode)?mode:'light'
+  }catch{return 'light'}
+}
+function applyAppearance(mode=appearance()){
+  const dark=mode==='dark'||mode==='system'&&systemTheme.matches
+  document.documentElement.dataset.theme=dark?'dark':'light'
+  $('themeColor').content=dark?'#101a29':'#f2f6fc'
+}
+systemTheme.addEventListener('change',()=>applyAppearance())
+const emptyLibrary=$('home').innerHTML
+const maxPackBytes=96*1024*1024
+const uuid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+const lookupKey=p=>LIB?.format===2?String(p.id):p.slug
+const own=(object,key)=>Object.prototype.hasOwnProperty.call(object,key)
+const actions=()=>window.getSelection()?.removeAllRanges()
 
 // ============ IndexedDB（数据包持久化，浏览器端） ============
 const idb={
@@ -191,23 +274,21 @@ const idb={
   open(){return new Promise((res,rej)=>{const r=indexedDB.open('cspaper-mobile',1);r.onupgradeneeded=()=>r.result.createObjectStore('packs');r.onsuccess=()=>{this.db=r.result;res()};r.onerror=()=>rej(r.error)})},
   put(buf){return new Promise((res,rej)=>{const tx=this.db.transaction('packs','readwrite');tx.objectStore('packs').put(buf,'current');tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})},
   get(){return new Promise((res,rej)=>{const tx=this.db.transaction('packs','readonly');const rq=tx.objectStore('packs').get('current');rq.onsuccess=()=>res(rq.result??null);rq.onerror=()=>rej(rq.error)})},
-  clear(){return new Promise(res=>{const tx=this.db.transaction('packs','readwrite');tx.objectStore('packs').delete('current');tx.oncomplete=res})}
+  clear(){return new Promise((res,rej)=>{const tx=this.db.transaction('packs','readwrite');tx.objectStore('packs').delete('current');tx.oncomplete=res;tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)})}
 }
 
 // ============ Android 桥（原生持久化 + 导出） ============
-async function nativeLoadPack(){
-  if(!BRIDGE||!BRIDGE.hasPack())return null
-  const size=Number(BRIDGE.packSize())
-  if(!size)throw new Error('原生数据包为空')
-  const CH=1<<21,parts=[]
+async function nativeLoadPack(pending=false){
+  const size=Number(BRIDGE.packSize(pending))
+  if(!size||size>maxPackBytes)throw new Error('数据包为空或超过 96 MB')
+  const CH=1<<20,out=new Uint8Array(size)
   for(let off=0;off<size;off+=CH){
     const len=Math.min(CH,size-off)
-    const b64=BRIDGE.readChunk(off,len)
-    parts.push(base64ToBuf(b64))
-    if(off%(CH*16)===0)toast(`恢复数据包 ${Math.round(off/size*100)}%`,600)
+    const part=base64ToBuf(BRIDGE.readChunk(pending,off,len))
+    if(part.length!==len)throw new Error('数据包读取中断')
+    out.set(part,off)
+    if(off%(CH*16)===0)await new Promise(resolve=>setTimeout(resolve,0))
   }
-  const out=new Uint8Array(size);let p=0
-  for(const part of parts){out.set(part,p);p+=part.length}
   return out.buffer
 }
 function base64ToBuf(b64){
@@ -215,29 +296,36 @@ function base64ToBuf(b64){
   for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i)
   return u
 }
-function bufToBase64(buf){
-  const u=new Uint8Array(buf);let s=''
-  for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768))
-  return btoa(s)
-}
-async function persistPack(buf){
-  if(BRIDGE){try{BRIDGE.savePack(bufToBase64(buf));return}catch{}}
-  try{await idb.put(buf)}catch(e){toast('数据包较大，本次会话内可用；持久化失败：'+String(e).slice(0,60),3200)}
-}
-
 // ============ ZIP（STORE）解析 ============
+const crcTable=Uint32Array.from({length:256},(_,index)=>{
+  let value=index
+  for(let bit=0;bit<8;bit++)value=(value>>>1)^((value&1)?0xedb88320:0)
+  return value
+})
+function crc32(raw){
+  let value=0xffffffff
+  for(const byte of raw)value=(value>>>8)^crcTable[(value^byte)&255]
+  return (value^0xffffffff)>>>0
+}
 async function readZip(buf){
+  if(buf.byteLength>maxPackBytes)throw new Error('数据包超过 96 MB，请在电脑分批导出')
   const dv=new DataView(buf);let eocd=-1
-  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-22-65536);i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}}
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-22-65536);i--){if(dv.getUint32(i,true)===0x06054b50&&dv.getUint16(i+20,true)===buf.byteLength-i-22){eocd=i;break}}
   if(eocd<0)throw new Error('不是有效的 .cspack 数据包')
   const count=dv.getUint16(eocd+10,true);let ptr=dv.getUint32(eocd+16,true)
-  const dec=new TextDecoder(),files={}
+  if(count>4000||ptr+dv.getUint32(eocd+12,true)!==eocd)throw new Error('数据包目录损坏')
+  const dec=new TextDecoder(),files=Object.create(null)
   for(let i=0;i<count;i++){
+    if(ptr+46>eocd||dv.getUint32(ptr,true)!==0x02014b50)throw new Error('数据包条目损坏')
     const compSize=dv.getUint32(ptr+20,true),nameLen=dv.getUint16(ptr+28,true),extraLen=dv.getUint16(ptr+30,true),cmtLen=dv.getUint16(ptr+32,true),localOff=dv.getUint32(ptr+42,true)
+    if(ptr+46+nameLen+extraLen+cmtLen>eocd||localOff+30>eocd||dv.getUint32(localOff,true)!==0x04034b50)throw new Error('数据包条目超出范围')
     const name=dec.decode(new Uint8Array(buf,ptr+46,nameLen))
     if(dv.getUint16(ptr+10,true)!==0)throw new Error('数据包格式异常（期望不压缩条目）')
     const lnLen=dv.getUint16(localOff+26,true),leLen=dv.getUint16(localOff+28,true)
-    files[name]={start:localOff+30+lnLen+leLen,size:compSize}
+    const start=localOff+30+lnLen+leLen
+    if(start+compSize>eocd||files[name])throw new Error('数据包包含重复或不完整的条目')
+    if(crc32(new Uint8Array(buf,start,compSize))!==dv.getUint32(ptr+16,true))throw new Error('包内文件校验失败，请重新导出')
+    files[name]={start,size:compSize}
     ptr+=46+nameLen+extraLen+cmtLen
   }
   return files
@@ -260,70 +348,75 @@ const TARGET_MAP={中文:'zh-CN',英文:'en',日文:'ja',韩文:'ko'}
 const targetCode=t=>TARGET_MAP[t?.trim()]??'zh-CN'
 const cfg=()=>aiCfg()
 const hasLLM=()=>!!(cfg().base&&cfg().key&&cfg().model)
-async function llmOnce(messages){
-  const c=cfg()
-  const r=await fetch(c.base.replace(/\/+$/,'')+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${c.key}`},body:JSON.stringify({model:c.model,messages,temperature:.3})})
-  if(!r.ok)throw new Error(`AI 接口 ${r.status}：${(await r.text().catch(()=>'')).slice(0,120)}`)
+function withTimeout(signal){
+  const timeout=AbortSignal.timeout?.(25000)
+  return signal&&timeout&&AbortSignal.any?AbortSignal.any([signal,timeout]):signal??timeout
+}
+async function llmOnce(messages,signal,c=cfg()){
+  const url=new URL(c.base)
+  if(url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw new Error('远程模型地址需使用 HTTPS')
+  const r=await fetch(url.href.replace(/\/+$/,'')+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${c.key}`},body:JSON.stringify({model:c.model,messages,temperature:.3}),signal:withTimeout(signal),redirect:'error'})
+  if(!r.ok)throw new Error(`模型服务返回 HTTP ${r.status}`)
   return (await r.json()).choices?.[0]?.message?.content??''
 }
-async function googleTranslate(text,tl){
+async function googleTranslate(text,tl,signal){
   try{
     const url=`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`
-    const r=await fetch(url,{signal:AbortSignal.timeout(15000)})
+    const r=await fetch(url,{signal:withTimeout(signal)})
     if(!r.ok)return null
     const j=await r.json()
     return (j?.[0]??[]).map(s=>Array.isArray(s)?s[0]??'':'').join('').trim()||null
   }catch{return null}
 }
-async function myMemoryTranslate(text,tl){
+async function myMemoryTranslate(text,tl,signal){
   const src=tl.startsWith('zh')||tl==='ja'||tl==='ko'?'en':'zh-CN'
   try{
-    const r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0,450))}&langpair=${src}|${tl}`,{signal:AbortSignal.timeout(15000)})
+    const r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${src}|${tl}`,{signal:withTimeout(signal)})
     if(!r.ok)return null
     return (await r.json())?.responseData?.translatedText||null
   }catch{return null}
 }
-async function translateText(text){
+async function translateText(text,signal){
   const target=targetCode(cfg().translateTarget||'中文')
   if(hasLLM()){
-    try{return (await llmOnce([{role:'system',content:`你是学术翻译。将用户文本翻译为${cfg().translateTarget||'中文'}，只输出译文。`},{role:'user',content:text}])).trim()}catch{}
+    return (await llmOnce([{role:'system',content:`你是学术翻译。将用户文本翻译为${cfg().translateTarget||'中文'}，只输出译文。`},{role:'user',content:text}],signal)).trim()
   }
-  return (await googleTranslate(text,target))??(await myMemoryTranslate(text,target))??(()=>{throw new Error('翻译服务暂不可用，可在设置里配置 AI 接口')})()
+  return (await googleTranslate(text,target,signal))??(!signal?.aborted&&await myMemoryTranslate(text,target,signal))??(()=>{throw new Error('翻译服务暂不可用，可在设置里配置 AI 接口')})()
 }
 
 // ============ 文库 ============
 const STATUS_LABEL={unread:'未读',reading:'在读',read:'已读',todo:'稍后读',paused:'暂停'}
 let filter={q:'',status:'all',sort:'recent'}
-const statusOf=p=>notes.statuses[p.slug]||p.status||'unread'
-const summaryOf=p=>notes.summaries[p.slug]||p.summary||''
-const progressOf=p=>{const pg=notes.progress[p.slug]||p.last_page||0;return{page:pg,total:p.n_pages||0}}
-const hlCountOf=p=>notes.highlights.filter(h=>h.slug===p.slug).length
+const statusOf=p=>notes.statuses[lookupKey(p)]||p.status||'unread'
+const summaryOf=p=>notes.summaries[lookupKey(p)]??p.summary??''
+const progressOf=p=>{const pg=notes.progress[lookupKey(p)]||p.last_page||0;return{page:pg,total:p.n_pages||0}}
+const keyOfHighlight=h=>h.id||[h.page,h.text].join(':')
+function highlightsOf(p){
+  const key=lookupKey(p)
+  const removed=new Set(notes.removedHighlights.filter(h=>h.key===key).map(h=>h.id))
+  const fromPack=(LIB.highlights??[]).filter(h=>LIB.format===2?String(h.paperId)===key:h.slug===p.slug)
+  const local=notes.highlights.filter(h=>(h.key??h.slug)===key)
+  return [...new Map([...fromPack,...local].filter(h=>!removed.has(keyOfHighlight(h))).map(h=>[keyOfHighlight(h),h])).values()]
+}
 
 function renderLibrary(){
   const main=$('home')
-  if(!LIB){main.innerHTML=`<div class="drop" id="drop">...</div>`;return}
+  if(!LIB){main.innerHTML=emptyLibrary;$('openBtn2').onclick=choosePack;return}
   const readN=LIB.papers.filter(p=>statusOf(p)==='read').length
   const readingN=LIB.papers.filter(p=>statusOf(p)==='reading').length
-  const totalHl=notes.highlights.length
-  const cats=new Set(LIB.papers.map(p=>p.category))
-  let html=`<div class="stats-row">
-    <div class="stat"><b>${LIB.papers.length}</b>文献</div>
-    <div class="stat"><b>${Math.round(readN/LIB.papers.length*100)}%</b>已读</div>
-    <div class="stat"><b>${readingN}</b>在读</div>
-    <div class="stat"><b>${cats.size}</b>分类</div>
-    <div class="stat"><b>${totalHl}</b>标注</div>
-  </div>`
-  const last=notes.lastSlug?LIB.papers.find(p=>p.slug===notes.lastSlug):null
+  let html=''
+  const last=notes.lastSlug?LIB.papers.find(p=>lookupKey(p)===notes.lastSlug):null
   if(last&&filter.status==='all'&&!filter.q){
     const pr=progressOf(last)
-    html+=`<div class="continue" data-slug="${last.slug}">
+    html+=`<button class="continue library-row" data-key="${esc(lookupKey(last))}">
       <div class="label">继续阅读</div>
       <div class="t">${esc(last.title)}</div>
       <div class="m">${pr.page?`第 ${pr.page} 页`:'从头开始'} · ${new Date(notes.lastAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</div>
-    </div>`
+    </button>`
   }
-  html+=`<div class="toolbar"><input id="q" placeholder="搜索 ${LIB.papers.length} 篇（含 AI 小结）…" value="${esc(filter.q)}"><select id="sortSel"><option value="recent"${filter.sort==='recent'?' selected':''}>最近</option><option value="title"${filter.sort==='title'?' selected':''}>标题</option><option value="year"${filter.sort==='year'?' selected':''}>年份</option></select></div>
-  <div class="chips" id="statusChips">${['all|全部','unread|未读','reading|在读','read|已读'].map(s=>{const[v,l]=s.split('|');return`<button class="chip${filter.status===v?' on':''}" data-v="${v}">${l}</button>`}).join('')}</div>`
+  html+=`<div class="toolbar"><input type="search" id="q" aria-label="搜索文献" placeholder="搜索标题、作者、期刊" value="${esc(filter.q)}"><select id="sortSel" aria-label="排序"><option value="recent"${filter.sort==='recent'?' selected':''}>最近阅读</option><option value="title"${filter.sort==='title'?' selected':''}>标题</option><option value="year"${filter.sort==='year'?' selected':''}>年份</option></select></div>
+  <div class="chips" id="statusChips" aria-label="阅读状态筛选">${['all|全部','unread|未读','reading|在读','read|已读','todo|稍后读','paused|暂停'].map(s=>{const[v,l]=s.split('|');return`<button class="chip${filter.status===v?' on':''}" aria-pressed="${filter.status===v}" data-v="${v}">${l}</button>`}).join('')}</div>
+  <div class="stats-row"><div class="stat">${LIB.papers.length} 篇文献 · ${readingN} 篇在读 · ${readN} 篇已读</div></div><div id="library-results">`
   let list=LIB.papers.filter(p=>{
     if(filter.status!=='all'&&statusOf(p)!==filter.status)return false
     const q=filter.q.trim().toLowerCase()
@@ -332,121 +425,188 @@ function renderLibrary(){
   })
   if(filter.sort==='title')list=list.slice().sort((a,b)=>a.title.localeCompare(b.title,'zh'))
   else if(filter.sort==='year')list=list.slice().sort((a,b)=>(b.year||0)-(a.year||0))
-  else list=list.slice().sort((a,b)=>((notes.progress[b.slug]?1:0)-(notes.progress[a.slug]?1:0))||String(b.added_at||'').localeCompare(String(a.added_at||'')))
-  if(!list.length){html+='<div class="empty">没有匹配的文献</div>'}
+  else list=list.slice().sort((a,b)=>(Number(lookupKey(b)===notes.lastSlug)-Number(lookupKey(a)===notes.lastSlug))||String(b.opened_at||b.added_at||'').localeCompare(String(a.opened_at||a.added_at||'')))
+  if(!list.length){html+='<div class="empty">没有匹配的文献。试试清除筛选或换个关键词。</div>'}
   const byCat=new Map()
   for(const p of list){if(!byCat.has(p.category))byCat.set(p.category,[]);byCat.get(p.category).push(p)}
   for(const[cat,papers]of byCat){
-    const open=!notes.collapsedCats[cat]
-    html+=`<div class="cat${open?' open':''}" data-cat="${esc(cat)}">${esc(cat.toUpperCase())} <span class="n">${papers.length} 篇</span><span class="chev">▶</span></div>`
+    const open=!!filter.q||!own(notes.collapsedCats,cat)||!notes.collapsedCats[cat]
+    html+=`<button class="cat${open?' open':''}" aria-expanded="${open}" data-cat="${esc(cat)}">${esc(cat)} <span class="n">${papers.length} 篇</span><span class="chev" aria-hidden="true">▶</span></button>`
     if(open)for(const p of papers){
-      const st=statusOf(p),sum=summaryOf(p),pr=progressOf(p),hl=hlCountOf(p)
+      const st=statusOf(p),sum=summaryOf(p),pr=progressOf(p),hl=highlightsOf(p).length
       const pct=pr.total?Math.round(pr.page/pr.total*100):0
-      html+=`<div class="paper" data-slug="${p.slug}">
+      html+=`<button class="paper library-row" data-key="${esc(lookupKey(p))}">
         <div class="t">${esc(p.title)}</div>
         <div class="m">${esc([p.authors?.split(',')[0],p.venue,p.year].filter(Boolean).join(' · '))}</div>
         ${sum?`<div class="sum">${esc(sum)}</div>`:''}
         <div class="row"><span class="badge ${st}">${STATUS_LABEL[st]||'未读'}</span>${pr.page?`<span class="badge">p.${pr.page}${pr.total?'/'+pr.total:''}</span>`:''}${hl?`<span class="badge">${hl} 标注</span>`:''}</div>
         ${pr.total?`<div class="progress"><i style="width:${pct}%"></i></div>`:''}
-      </div>`
+      </button>`
     }
   }
-  main.innerHTML=html
-  $('q')?.addEventListener('input',e=>{clearTimeout(e.target._t);e.target._t=setTimeout(()=>{filter.q=e.target.value;renderLibrary();$('q')?.focus()},250)})
+  html+='</div>'
+  const liveInput=$('q')
+  if(document.activeElement===liveInput&&liveInput){
+    const template=document.createElement('template');template.innerHTML=html
+    $('library-results').replaceWith(template.content.querySelector('#library-results'))
+  }else main.innerHTML=html
+  if($('q'))$('q').oninput=e=>{filter.q=e.target.value;if(!e.isComposing)renderLibrary()}
+  if($('q'))$('q').oncompositionend=e=>{filter.q=e.target.value;renderLibrary()}
   $('sortSel')?.addEventListener('change',e=>{filter.sort=e.target.value;renderLibrary()})
   document.querySelectorAll('#statusChips .chip').forEach(el=>el.addEventListener('click',()=>{filter.status=el.dataset.v;renderLibrary()}))
-  document.querySelectorAll('.cat').forEach(el=>el.addEventListener('click',()=>{const c=el.dataset.cat;notes.collapsedCats[c]=!notes.collapsedCats[c];saveNotes();renderLibrary()}))
-  document.querySelectorAll('.paper,.continue').forEach(el=>el.addEventListener('click',()=>openPaper(LIB.papers.find(p=>p.slug===el.dataset.slug))))
+  document.querySelectorAll('.cat').forEach(el=>el.onclick=()=>{const c=el.dataset.cat;notes.collapsedCats={...notes.collapsedCats,[c]:el.getAttribute('aria-expanded')==='true'};saveNotes();renderLibrary()})
+  document.querySelectorAll('.paper,.continue').forEach(el=>el.onclick=()=>openPaper(LIB.papers.find(p=>lookupKey(p)===el.dataset.key)))
 }
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 
 // ============ 阅读 ============
 async function openPaper(p,restore=true){
   if(!p)return
-  CURRENT=p;paperTextCache=null
+  if(CURRENT)closeReader()
+  const epoch=++readerEpoch
+  readerAbort=new AbortController()
+  CURRENT=p;paperTextCache=null;PAGE_COUNT=0;zoomK=1;bilOn=false
   $('rTitle').textContent=p.title
-  notes.statuses[p.slug]=statusOf(p)==='read'?'read':'reading'
-  notes.lastSlug=p.slug;notes.lastAt=Date.now();saveNotes()
-  $('statusBtn').textContent=STATUS_LABEL[statusOf(p)]
+  $('statusBtn').textContent=STATUS_LABEL[statusOf(p)]||'未读'
   $('pages').innerHTML='<div class="empty">加载中…</div>'
-  $('reader').classList.add('open');$('navBar').classList.add('show');$('fabBtn').classList.add('show')
+  $('reader').classList.add('open');$('navBar').classList.add('show')
+  $('home').inert=true;document.body.classList.add('reader-open')
+  if(location.hash!=='#reader')history.pushState({reader:true},'','#reader')
+  $('backBtn').focus({preventScroll:true})
   $('pageSlider').max=1;$('navInfo').textContent='— / —'
   try{
     const pdfjsLib=await ensurePdfjs()
-    const data=sliceFile(ZIPBUF,ZIPFILES[`pdfs/${p.slug}.pdf`])
-    if(!data)throw new Error('数据包里没有这篇的 PDF')
-    DOC=await pdfjsLib.getDocument({data:data.slice().buffer}).promise
+    if(epoch!==readerEpoch)return
+    const pdf=ZIPFILES[p.pdf??`pdfs/${p.slug}.pdf`]
+    if(!pdf)throw new Error('数据包里没有这篇的 PDF')
+    const load=pdfjsLib.getDocument({data:sliceFile(ZIPBUF,pdf).slice()})
+    readerTask=load
+    const doc=await load.promise
+    if(epoch!==readerEpoch)return
+    DOC=doc
     PAGE_COUNT=DOC.numPages
+    notes.lastSlug=lookupKey(p);notes.lastAt=Date.now();saveNotes()
     $('pageSlider').max=PAGE_COUNT
-    await renderAll()
-    const target=restore?(notes.progress[p.slug]||1):1
-    jumpToPage(target)
-    updateNav()
-  }catch(e){$('pages').innerHTML=`<div class="empty">${esc(e.message||String(e))}</div>`}
+    const target=restore?(progressOf(p).page||1):1
+    await renderAll(target)
+  }catch(e){
+    if(epoch!==readerEpoch)return
+    $('pages').innerHTML=`<div class="empty" role="alert">无法打开 PDF：${esc(e.message||String(e))} <button id="reopen" class="btn">重试</button></div>`
+    $('reopen').onclick=()=>openPaper(p)
+  }
 }
 
-async function renderAll(){
+function stopRenditions(){
+  observer?.disconnect();observer=null
+  for(const task of renditionTasks)task.cancel()
+  renditionTasks.clear()
+}
+async function renderAll(target=1){
   const seq=++renderSeq
+  const doc=DOC, paper=CURRENT
+  if(!doc||!paper)return
+  stopRenditions()
   const pdfjsLib=await ensurePdfjs()
+  if(seq!==renderSeq)return
   const host=$('pages')
   host.innerHTML=''
-  const dims=[]
-  for(let n=1;n<=PAGE_COUNT;n++){
-    const pg=await DOC.getPage(n)
-    const v=pg.getViewport({scale:1})
-    dims.push({w:v.width,h:v.height})
-  }
-  const base=Math.min(2.2,Math.max(0.3,(host.clientWidth-20)/dims[0].w))*zoomK
+  const first=(await doc.getPage(1)).getViewport({scale:1})
+  if(seq!==renderSeq)return
+  const pageWidth=Math.max(120,host.clientWidth-20)*zoomK
+  const estimate=first.height*pageWidth/first.width
   const io=new IntersectionObserver(entries=>{
     for(const en of entries){
-      if(!en.isIntersecting)continue
       const wrap=en.target,num=Number(wrap.dataset.num)
-      io.unobserve(wrap)
-      void wrap._render().then(()=>{if(seq===renderSeq)saveProgressDebounced()})
-      if(bilOn)fillBilingual(wrap,num)
+      if(seq!==renderSeq)return
+      if(!en.isIntersecting) {
+        wrap._pending?.cancel()
+        wrap._pending=null
+        wrap._drawToken=null
+        wrap.querySelectorAll('canvas,.tl,.hl-overlay').forEach(el=>el.remove())
+        continue
+      }
+      if(!wrap._drawToken)void wrap._render()
     }
-  },{root:host,rootMargin:'700px 0px'})
-  for(let n=1;n<=PAGE_COUNT;n++){
+  },{root:host,rootMargin:'550px 0px'})
+  observer=io
+  for(let n=1;n<=doc.numPages;n++){
     const wrap=document.createElement('div')
     wrap.className='pg';wrap.dataset.num=n
-    wrap.style.width=Math.floor(dims[n-1].w*base)+'px'
-    wrap.style.height=Math.floor(dims[n-1].h*base)+'px'
+    wrap.style.width=Math.floor(pageWidth)+'px'
+    wrap.style.height=Math.floor(estimate)+'px'
     wrap.style.margin='0 auto 12px'
-    const canvas=document.createElement('canvas')
-    const tl=document.createElement('div');tl.className='tl'
-    const no=document.createElement('div');no.className='pageno';no.textContent=`第 ${n} / ${PAGE_COUNT} 页`
-    wrap.append(canvas,tl,no);host.append(wrap);io.observe(wrap)
+    const no=document.createElement('div');no.className='pageno';no.textContent=`第 ${n} / ${doc.numPages} 页`
+    wrap.append(no);host.append(wrap);io.observe(wrap)
     wrap._render=async()=>{
-      const page=await DOC.getPage(n)
-      const vp=page.getViewport({scale:base*2})
-      canvas.width=vp.width;canvas.height=vp.height
-      await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise
+      const token=wrap._drawToken={}
+      const active=()=>seq===renderSeq&&wrap._drawToken===token
+      try{
+      const page=await doc.getPage(n)
+      if(!active())return
+      const base=pageWidth/page.getViewport({scale:1}).width
+      const viewport=page.getViewport({scale:base})
+      const previous=wrap.offsetHeight, above=wrap.offsetTop+previous<host.scrollTop
+      wrap.style.height=Math.floor(viewport.height)+'px'
+      if(above)host.scrollTop+=wrap.offsetHeight-previous
+      const ratio=Math.min(2,devicePixelRatio||1,Math.sqrt(4200000/(viewport.width*viewport.height)))
+      const canvas=document.createElement('canvas'),overlay=document.createElement('div'),tl=document.createElement('div')
+      overlay.className='hl-overlay';tl.className='tl textLayer'
+      canvas.width=Math.floor(viewport.width*ratio);canvas.height=Math.floor(viewport.height*ratio)
+      wrap.prepend(canvas,overlay,tl)
+      const task=page.render({canvasContext:canvas.getContext('2d'),viewport,transform:[ratio,0,0,ratio,0,0]})
+      renditionTasks.add(task);wrap._pending=task
+      try{await task.promise}finally{renditionTasks.delete(task);if(wrap._pending===task)wrap._pending=null}
+      if(!active())return
+      canvas.dataset.rendered='true'
       const tc=await page.getTextContent()
+      if(!active())return
       const txt=(tc.items.map(it=>it.str+(it.hasEOL?'\n':'')).join('')).replace(/[ \t]+\n/g,'\n')
       wrap._text=txt
-      tl.innerHTML=''
-      tl.style.setProperty('--scale-factor',String(base*2))
+      tl.style.setProperty('--scale-factor',String(base))
+      tl.style.setProperty('--total-scale-factor',String(base))
       try{
-        const layer=new pdfjsLib.TextLayer({textContentSource:tc,container:tl,viewport:page.getViewport({scale:base*2})})
+        const layer=new pdfjsLib.TextLayer({textContentSource:tc,container:tl,viewport})
         await layer.render()
       }catch{}
-      if(bilOn)fillBilingual(wrap,n,txt)
+      if(!active())return
+      paintHighlights(wrap,paper)
+      if(bilOn)void fillBilingual(wrap,n,txt)
+      }catch(error){
+        if(!active()||error.name==='RenderingCancelledException')return
+        wrap._drawToken=null
+        const retry=document.createElement('button');retry.className='btn';retry.textContent='第 '+n+' 页显示失败，重试'
+        retry.onclick=()=>{retry.remove();wrap.querySelectorAll('canvas,.tl,.hl-overlay').forEach(el=>el.remove());void wrap._render()}
+        wrap.append(retry)
+      }
     }
   }
+  jumpToPage(target)
+  updateNav()
 }
 
 function currentPage(){
-  const pgs=[...document.querySelectorAll('.pg')]
-  let n=1
-  for(let i=0;i<pgs.length;i++)if(pgs[i].getBoundingClientRect().top<260)n=i+1
-  return Math.min(n,PAGE_COUNT||1)
+  const host=$('pages'), pgs=[...host.querySelectorAll('.pg')]
+  if(!pgs.length)return 1
+  const top=host.scrollTop, bottom=top+host.clientHeight
+  if(top>0){
+    const last=pgs[pgs.length-1]
+    const lastBottom=last.offsetTop+last.offsetHeight
+    const middle=top+host.clientHeight/2
+    // A short final page can fit completely even when a viewport reflow adds a small gap below it.
+    const fullLast=last.offsetTop>=top&&lastBottom<=bottom+1&&last.offsetTop<=middle&&middle<=lastBottom
+    if(host.scrollHeight-bottom<2||fullLast)return pgs.length
+  }
+  const anchor=top+Math.min(72,host.clientHeight/4)
+  let lo=0,hi=pgs.length-1
+  while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(pgs[mid].offsetTop<=anchor)lo=mid;else hi=mid-1}
+  return lo+1
 }
 let progressTimer=0
 function saveProgressDebounced(){
   clearTimeout(progressTimer)
   progressTimer=setTimeout(()=>{
     if(!CURRENT||!PAGE_COUNT)return
-    notes.progress[CURRENT.slug]=currentPage()
+    notes.progress[lookupKey(CURRENT)]=currentPage()
     notes.lastAt=Date.now();saveNotes();updateNav()
   },400)
 }
@@ -471,42 +631,64 @@ function jumpToPage(n){
 $('pageSlider').addEventListener('input',e=>{jumpToPage(Number(e.target.value))})
 $('prevBtn').addEventListener('click',()=>jumpToPage(currentPage()-1))
 $('nextBtn').addEventListener('click',()=>jumpToPage(currentPage()+1))
-$('fabBtn').addEventListener('click',()=>jumpToPage(notes.progress[CURRENT?.slug]||currentPage()))
-$('backBtn').addEventListener('click',()=>{
-  $('reader').classList.remove('open');$('navBar').classList.remove('show');$('fabBtn').classList.remove('show')
-  if(CURRENT){notes.progress[CURRENT.slug]=currentPage();saveNotes()}
-  DOC=null;renderLibrary()
-})
+function closeReader(){
+  if(!CURRENT)return false
+  closeSheets()
+  const key=lookupKey(CURRENT)
+  if(PAGE_COUNT&&$('pages').querySelector('.pg')){notes.progress[key]=currentPage();saveNotes()}
+  if(focus.running)pauseFocus()
+  clearTimeout(progressTimer)
+  ++readerEpoch;++renderSeq;readerAbort?.abort();bilAbort?.abort();stopRenditions()
+  void readerTask?.destroy().catch(()=>{})
+  readerTask=null;DOC=null;CURRENT=null;PAGE_COUNT=0
+  $('reader').classList.remove('open');$('navBar').classList.remove('show');$('home').inert=false
+  document.body.classList.remove('reader-open');$('pages').replaceChildren();$('hlbar').style.display='none'
+  if(location.hash==='#reader')history.replaceState({},'',location.pathname+location.search)
+  renderLibrary()
+  Array.from(document.querySelectorAll('.paper')).find(button=>button.dataset.key===key)?.focus({preventScroll:true})
+  return true
+}
+function goBack(){return closeSheets()||closeReader()}
+window.cspaperBack=goBack
+$('backBtn').onclick=goBack
+window.addEventListener('popstate',()=>{if(CURRENT&&closeSheets())history.pushState({reader:true},'','#reader');else closeReader()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(focus.running)pauseFocus();if(CURRENT&&PAGE_COUNT&&$('pages').querySelector('.pg')){notes.progress[lookupKey(CURRENT)]=currentPage();saveNotes()}}})
 $('statusBtn').addEventListener('click',()=>{
   if(!CURRENT)return
-  const order=['unread','reading','read']
-  const next=order[(order.indexOf(statusOf(CURRENT))+1)%3]
-  notes.statuses[CURRENT.slug]=next;saveNotes()
-  $('statusBtn').textContent=STATUS_LABEL[next]
-  toast(`标记为「${STATUS_LABEL[next]}」`)
+  const key=lookupKey(CURRENT)
+  const sheet=openSheet('<h3>阅读状态</h3><div class="sheet-actions">'+Object.entries(STATUS_LABEL).map(([value,label])=>'<button class="btn" data-status="'+value+'" aria-pressed="'+(statusOf(CURRENT)===value)+'">'+label+'</button>').join('')+'</div>')
+  sheet.querySelectorAll('[data-status]').forEach(button=>button.onclick=()=>{
+    notes.statuses[key]=button.dataset.status
+    if(saveNotes()){$('statusBtn').textContent=STATUS_LABEL[button.dataset.status];closeSheets()}
+  })
 })
 
-// 缩放
-$('zoomIn').addEventListener('click',()=>{zoomK=Math.min(2.4,zoomK+.2);if(CURRENT){const keep=currentPage();renderAll().then(()=>jumpToPage(keep))}})
-$('zoomOut').addEventListener('click',()=>{zoomK=Math.max(.6,zoomK-.2);if(CURRENT){const keep=currentPage();renderAll().then(()=>jumpToPage(keep))}})
+let pageWidth=0
+new ResizeObserver(()=>{
+  const host=$('pages'),width=host.clientWidth
+  if(!width)return
+  if(width===pageWidth){
+    if(DOC&&host.querySelector('.pg'))updateNav()
+    return
+  }
+  pageWidth=width
+  if(DOC&&host.querySelector('.pg'))void renderAll(currentPage()).catch(error=>toast(error.message))
+}).observe($('pages'))
 
 // ============ 全文对照 ============
 const bilCache=new Map()
+let bilAbort=null
 async function fillBilingual(wrap,num,text){
-  if(wrap._bilDone)return
-  wrap._bilDone=true
+  if(wrap._bilDone||!CURRENT||!bilOn)return
   const txt=(text??wrap._text??'').trim()
   if(!txt)return
-  const key=`${CURRENT.slug}:${num}`
+  wrap._bilDone=true
+  const signal=bilAbort?.signal,epoch=readerEpoch
+  const key=[lookupKey(CURRENT),num,cfg().translateTarget,cfg().base,cfg().model].join(':')
   let pairs=bilCache.get(key)
   if(!pairs){
-    const sentences=txt.replace(/[ \t]+/g,' ').split(/(?<=[.!?。！？；;])\s*/)
-    pairs=[];let cur=''
-    for(const sn of sentences){
-      if(cur&&cur.length+sn.length>500){pairs.push([cur.trim(),'']);cur=sn}else cur+=(cur?' ':'')+sn
-    }
-    if(cur.trim())pairs.push([cur.trim(),''])
-    pairs=pairs.slice(0,16);bilCache.set(key,pairs)
+    pairs=(txt.replace(/[ \t]+/g,' ').match(/[\s\S]{1,420}/g)??[]).map(part=>[part,''])
+    bilCache.set(key,pairs)
   }
   const host=document.createElement('div');host.className='bil-host';wrap.after(host)
   for(const pair of pairs){
@@ -514,48 +696,82 @@ async function fillBilingual(wrap,num,text){
     const s=document.createElement('div');s.className='src';s.textContent=pair[0]
     const d=document.createElement('div');d.className='dst';d.textContent=pair[1]||'…'
     el.append(s,d);host.append(el)
-    if(!pair[1]){try{pair[1]=await translateText(pair[0]);d.textContent=pair[1]}catch(e){d.textContent='⚠ '+String(e).slice(0,80)}}
+    if(!pair[1]){
+      try{
+        const translated=await translateText(pair[0],signal)
+        if(!translated||signal?.aborted||epoch!==readerEpoch||!host.isConnected)return
+        pair[1]=translated;d.textContent=translated
+      }catch(e){if(host.isConnected)d.textContent='翻译失败：'+String(e.message??e).slice(0,80)}
+    }
   }
 }
 $('bilBtn').addEventListener('click',()=>{
   bilOn=!bilOn;$('bilBtn').classList.toggle('on',bilOn)
   if(bilOn&&CURRENT){
+    bilAbort?.abort();bilAbort=new AbortController()
     const wraps=[...document.querySelectorAll('.pg')]
-    let n=1
-    for(let i=0;i<wraps.length;i++)if(wraps[i].getBoundingClientRect().top<260)n=i+1
+    const n=currentPage()
     const wrap=wraps[n-1]
     if(wrap){wrap._bilDone=false;fillBilingual(wrap,n,wrap._text);toast('对照开启：往后翻页自动逐段翻译')}
   }else{
+    bilAbort?.abort()
     document.querySelectorAll('.bil-host').forEach(h=>h.remove())
     document.querySelectorAll('.pg').forEach(w=>{w._bilDone=false})
   }
 })
 
 // ============ 划词 ============
+function paintHighlights(wrap,paper){
+  const overlay=wrap.querySelector('.hl-overlay')
+  if(!overlay)return
+  overlay.replaceChildren()
+  for(const highlight of highlightsOf(paper).filter(h=>h.page===Number(wrap.dataset.num))){
+    for(const rect of Array.isArray(highlight.rects)?highlight.rects:[]){
+      if(!['x','y','w','h'].every(key=>Number.isFinite(rect?.[key])&&rect[key]>=0&&rect[key]<=1))continue
+      const mark=document.createElement('i')
+      for(const [prop,key] of [['left','x'],['top','y'],['width','w'],['height','h']])mark.style[prop]=rect[key]*100+'%'
+      const colors={blue:'rgba(50,135,255,.33)',green:'rgba(35,185,105,.33)',red:'rgba(240,65,65,.32)'}
+      if(own(colors,highlight.color))mark.style.background=colors[highlight.color]
+      overlay.append(mark)
+    }
+  }
+}
 document.addEventListener('selectionchange',()=>{
   const sel=window.getSelection(),bar=$('hlbar')
   const text=sel&&sel.toString().trim()
-  if(!CURRENT||!text||text.length<4||!$('reader').classList.contains('open')){bar.style.display='none';return}
-  const r=sel.getRangeAt(0).getBoundingClientRect()
+  if(!CURRENT||!text||!sel.rangeCount||!$('reader').classList.contains('open')){bar.style.display='none';return}
+  const range=sel.getRangeAt(0), wrap=range.startContainer.parentElement?.closest('.pg')
+  if(!wrap||wrap!==range.endContainer.parentElement?.closest('.pg')){bar.style.display='none';return}
+  const r=range.getBoundingClientRect(), bounds=wrap.getBoundingClientRect()
+  const limit=(n,max)=>Math.max(0,Math.min(max,n))
+  const rects=[...range.getClientRects()].filter(rect=>rect.width>1&&rect.height>1).map(rect=>{
+    const x=limit((rect.left-bounds.left)/bounds.width,1),y=limit((rect.top-bounds.top)/bounds.height,1)
+    return {x,y,w:limit((rect.right-bounds.left)/bounds.width-x,1-x),h:limit((rect.bottom-bounds.top)/bounds.height-y,1-y)}
+  }).filter(rect=>rect.w>0&&rect.h>0).slice(0,300)
   bar.style.display='flex'
-  bar.style.left=Math.max(10,Math.min(window.innerWidth-260,r.left+r.width/2-110))+'px'
+  bar.style.left=Math.max(8,Math.min(window.innerWidth-bar.offsetWidth-8,r.left))+'px'
   bar.style.top=Math.max(60,r.top-50)+'px'
   $('hlText').textContent=text.slice(0,24)+(text.length>24?'…':'')
   bar._text=text
+  bar._selection={wrap,rects,epoch:readerEpoch}
 })
+$('hlbar').addEventListener('pointerdown',event=>event.preventDefault())
 $('hlAdd').addEventListener('click',()=>{
-  const text=$('hlbar')._text||''
-  if(!text||!CURRENT)return
-  notes.highlights.push({slug:CURRENT.slug,page:currentPage(),text:text.slice(0,500)})
-  saveNotes();$('hlbar').style.display='none';window.getSelection().removeAllRanges()
-  toast('已加入标注')
+  const bar=$('hlbar'),text=bar._text||'',selection=bar._selection
+  if(!text||!CURRENT||selection?.epoch!==readerEpoch||!selection.rects.length)return
+  notes.highlights.push({id:'mobile-'+uuid(),key:lookupKey(CURRENT),slug:CURRENT.slug,page:Number(selection.wrap.dataset.num),text:text.slice(0,500),rects:selection.rects,color:'yellow'})
+  if(saveNotes()){paintHighlights(selection.wrap,CURRENT);toast('已加入标注')}
+  bar.style.display='none';actions()
 })
 $('hlTr').addEventListener('click',async()=>{
   const text=$('hlbar')._text||''
   $('hlbar').style.display='none'
   if(!text)return
-  toast('翻译中…')
-  try{toast((await translateText(text)).slice(0,160))}catch{toast('翻译失败')}
+  actions()
+  const sheet=openSheet('<h3>划词翻译</h3><div class="qa-msg excerpt">'+esc(text)+'</div><div class="qa-msg" role="status" id="translationOutput">正在翻译…</div>')
+  const signal=sheet._controller.signal,out=sheet.querySelector('#translationOutput')
+  try{const result=await translateText(text,signal);if(sheet.isConnected)out.textContent=result}
+  catch(e){if(sheet.isConnected)out.textContent='翻译失败：'+String(e.message??e)}
 })
 $('hlAsk').addEventListener('click',()=>{
   const text=$('hlbar')._text||''
@@ -566,28 +782,58 @@ $('hlAsk').addEventListener('click',()=>{
 // ============ 弹层 ============
 function openSheet(html){
   closeSheets()
-  const s=document.createElement('div');s.className='sheet open';s.innerHTML=html
-  document.body.append(s);return s
+  const s=document.createElement('dialog');s.className='sheet'
+  s._restoreFocus=document.activeElement;s._controller=new AbortController()
+  s.innerHTML='<button class="btn sheet-close" aria-label="关闭">×</button>'+html
+  s.setAttribute('aria-label',s.querySelector('h3')?.textContent||'阅读工具')
+  s.querySelector('.sheet-close').onclick=closeSheets
+  s.addEventListener('cancel',event=>{event.preventDefault();closeSheets()})
+  s.addEventListener('click',event=>{
+    if(event.target!==s)return
+    const r=s.getBoundingClientRect()
+    if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeSheets()
+  })
+  document.body.append(s);s.showModal();return s
 }
-function closeSheets(){document.querySelectorAll('.sheet').forEach(s=>s.remove())}
-document.addEventListener('click',e=>{if(e.target.classList?.contains('sheet'))e.target.remove()})
+function closeSheets(){
+  const s=document.querySelector('dialog.sheet[open]')
+  if(!s)return false
+  s._onClose?.();s._controller.abort();s.close();s.remove()
+  if(s._restoreFocus?.isConnected)s._restoreFocus.focus({preventScroll:true})
+  return true
+}
+$('moreBtn').onclick=()=>{
+  const commands=[['hlListBtn','标注'],['thumbsBtn','缩略图'],['bilBtn',bilOn?'关闭对照翻译':'对照翻译'],['aiBtn','AI 精读'],['focusBtn','专注'],['fit','适合宽度'],['minus','缩小 PDF'],['plus','放大 PDF']]
+  const sheet=openSheet('<h3>阅读工具</h3><div class="sheet-actions">'+commands.map(([id,label])=>'<button class="btn" data-command="'+id+'">'+label+'</button>').join('')+'</div>')
+  sheet.querySelectorAll('[data-command]').forEach(button=>button.onclick=()=>{
+    const id=button.dataset.command
+    closeSheets()
+    if($(id)){$(id).click();return}
+    zoomK=id==='fit'?1:Math.min(2.4,Math.max(.6,zoomK+(id==='plus'?.25:-.25)))
+    if(DOC)void renderAll(currentPage()).catch(error=>toast(error.message))
+  })
+}
 
 // 目录
 $('tocBtn').addEventListener('click',async()=>{
-  if(!DOC)return
-  const sheet=openSheet('<h3>目录与跳转</h3>')
-  sheet.innerHTML=`<div class="field"><label>跳转到页（1-${PAGE_COUNT}）</label><input id="pgJump" type="number" min="1" max="${PAGE_COUNT}" value="${currentPage()}"></div>`
-  const ol=await DOC.getOutline().catch(()=>[])
+  if(!DOC)return toast('PDF 加载后即可导航')
+  const doc=DOC,epoch=readerEpoch
+  const sheet=openSheet(`<h3>目录与跳转</h3><form class="field" id="jumpForm"><label for="pgJump">跳转到页（1-${PAGE_COUNT}）</label><input id="pgJump" required type="number" min="1" max="${PAGE_COUNT}" value="${currentPage()}"><button class="btn">跳转</button></form>`)
+  sheet.querySelector('#jumpForm').onsubmit=event=>{event.preventDefault();const page=sheet.querySelector('#pgJump').value;closeSheets();jumpToPage(page)}
+  const ol=await doc.getOutline().catch(()=>[])
+  if(!sheet.isConnected||epoch!==readerEpoch)return
   if(ol&&ol.length)sheet.insertAdjacentHTML('beforeend','<div class="hint" style="border:none;padding:4px 0 8px">书签目录</div>')
   const list=document.createElement('div')
-  for(const it of ol??[]){
+  const flatten=(items,depth=0)=>(items??[]).flatMap(it=>[{it,depth},...flatten(it.items,depth+1)])
+  for(const {it,depth} of flatten(ol)){
+    if(!sheet.isConnected||epoch!==readerEpoch)return
     let pg=0
     try{
-      const dest=typeof it.dest==='string'?await DOC.getDestination(it.dest):it.dest
-      if(dest?.length)pg=(await DOC.getPageIndex(dest[0]))+1
+      const dest=typeof it.dest==='string'?await doc.getDestination(it.dest):it.dest
+      if(dest?.length)pg=(typeof dest[0]==='number'?dest[0]:await doc.getPageIndex(dest[0]))+1
     }catch{}
-    const row=document.createElement('div');row.className='qa-msg';row.style.cursor='pointer'
-    row.textContent=it.title||'(无标题)'
+    const row=document.createElement(pg?'button':'div');row.className='qa-msg library-row'
+    row.textContent='　'.repeat(Math.min(depth,3))+(it.title||'(无标题)')
     if(pg){
       const b=document.createElement('span');b.className='badge';b.textContent='p.'+pg
       row.append(b)
@@ -597,14 +843,12 @@ $('tocBtn').addEventListener('click',async()=>{
   }
   if(!list.children.length)list.innerHTML='<div class="empty">没有目录书签，可用文内搜索</div>'
   sheet.append(list)
-  sheet.querySelector('#pgJump').addEventListener('keydown',e=>{
-    if(e.key==='Enter'){closeSheets();jumpToPage(Number(e.target.value))}
-  })
 })
 
 // 缩略图
 $('thumbsBtn').addEventListener('click',async()=>{
-  if(!DOC)return
+  if(!DOC)return toast('PDF 加载后即可查看缩略图')
+  const doc=DOC, epoch=readerEpoch
   const sheet=openSheet(`<h3>缩略图 · ${PAGE_COUNT} 页</h3><div class="thumb-grid" id="thumbGrid"></div>`)
   const grid=sheet.querySelector('#thumbGrid')
   const io=new IntersectionObserver(entries=>{
@@ -613,18 +857,20 @@ $('thumbsBtn').addEventListener('click',async()=>{
       io.unobserve(en.target)
       const el=en.target,n=Number(el.dataset.n)
       void (async()=>{
-        const page=await DOC.getPage(n)
+        const page=await doc.getPage(n)
+        if(!sheet.isConnected||epoch!==readerEpoch)return
         const v1=page.getViewport({scale:1})
         const scale=Math.min(1,240/v1.width)
         const v=page.getViewport({scale})
         const c=el.querySelector('canvas')
         c.width=v.width;c.height=v.height
         await page.render({canvasContext:c.getContext('2d'),viewport:v}).promise
-      })()
+      })().catch(()=>{})
     }
   },{root:sheet,rootMargin:'300px 0px'})
+  sheet._onClose=()=>io.disconnect()
   for(let n=1;n<=PAGE_COUNT;n++){
-    const el=document.createElement('div');el.className='thumb';el.dataset.n=n
+    const el=document.createElement('button');el.className='thumb';el.dataset.n=n
     el.innerHTML=`<canvas></canvas><div class="n">${n}</div>`
     el.addEventListener('click',()=>{closeSheets();jumpToPage(n)})
     grid.append(el);io.observe(el)
@@ -633,20 +879,28 @@ $('thumbsBtn').addEventListener('click',async()=>{
 
 // 文内搜索
 $('searchBtn').addEventListener('click',async()=>{
-  if(!DOC)return
-  const sheet=openSheet(`<h3>文内搜索</h3><div class="field"><input id="docQ" placeholder="在全文中搜索…"></div><div id="searchResults"><div class="empty">${paperTextCache?'输入关键词':'正在提取全文…'}</div></div>`)
-  if(!paperTextCache){
-    paperTextCache=[]
-    for(let n=1;n<=PAGE_COUNT;n++){
-      const pg=await DOC.getPage(n)
-      const tc=await pg.getTextContent()
-      paperTextCache.push(tc.items.map(it=>it.str+(it.hasEOL?' ':'')).join(' '))
-    }
-  }
+  if(!DOC)return toast('PDF 加载后即可搜索')
+  const doc=DOC,epoch=readerEpoch
+  const sheet=openSheet(`<h3>文内搜索</h3><div class="field"><label for="docQ">关键词</label><input id="docQ" type="search"></div><div id="searchResults" role="status"><div class="empty">输入关键词</div></div>`)
   const results=sheet.querySelector('#searchResults')
-  const run=()=>{
+  let generation=0
+  const run=async()=>{
+    const request=++generation
     const q=sheet.querySelector('#docQ').value.trim().toLowerCase()
     if(!q){results.innerHTML='<div class="empty">输入关键词</div>';return}
+    results.textContent='正在搜索正文…'
+    if(!paperTextCache){
+      const text=[]
+      try{
+        for(let n=1;n<=doc.numPages;n++){
+          if(!sheet.isConnected||epoch!==readerEpoch||request!==generation)return
+          const pg=await doc.getPage(n),tc=await pg.getTextContent()
+          text.push(tc.items.map(it=>it.str+(it.hasEOL?' ':'')).join(' '))
+        }
+      }catch{if(sheet.isConnected&&request===generation)results.textContent='正文读取失败，请重试';return}
+      if(!sheet.isConnected||epoch!==readerEpoch||request!==generation)return
+      paperTextCache=text
+    }
     const hits=[]
     for(let n=0;n<paperTextCache.length;n++){
       const lower=paperTextCache[n].toLowerCase()
@@ -657,29 +911,37 @@ $('searchBtn').addEventListener('click',async()=>{
         idx=lower.indexOf(q,idx+q.length)
       }
     }
-    if(!hits.length){results.innerHTML='<div class="empty">没有匹配</div>';return}
-    results.innerHTML=hits.map(h=>`<div class="search-result" data-p="${h.page}"><div class="p">第 ${h.page} 页</div><div class="t">…${esc(h.snippet)}…</div></div>`).join('')
+    if(!hits.length){results.textContent=paperTextCache.some(Boolean)?'没有匹配':'这篇 PDF 没有可搜索的文字层';return}
+    results.innerHTML=hits.map(h=>`<button class="search-result library-row" data-p="${h.page}"><span class="p">第 ${h.page} 页</span><span class="t">…${esc(h.snippet)}…</span></button>`).join('')
     results.querySelectorAll('.search-result').forEach(el=>el.addEventListener('click',()=>{closeSheets();jumpToPage(Number(el.dataset.p))}))
   }
-  sheet.querySelector('#docQ').addEventListener('input',()=>{clearTimeout(sheet._t);sheet._t=setTimeout(run,300)})
+  sheet.querySelector('#docQ').addEventListener('input',()=>{generation++;clearTimeout(sheet._t);sheet._t=setTimeout(run,200)})
+  sheet._onClose=()=>clearTimeout(sheet._t)
   sheet.querySelector('#docQ').focus()
 })
 
 // 标注列表
 $('hlListBtn').addEventListener('click',()=>{
   if(!CURRENT)return
-  const hls=notes.highlights.filter(h=>h.slug===CURRENT.slug)
+  const paper=CURRENT,key=lookupKey(paper)
+  const hls=highlightsOf(paper)
   const sheet=openSheet(`<h3>标注 · ${hls.length} 条</h3><div id="hlList">${hls.length?'':'<div class="empty">暂无标注，阅读时长按选中文字即可标注</div>'}</div>`)
   const list=sheet.querySelector('#hlList')
-  hls.forEach((h,i)=>{
+  hls.forEach(h=>{
     const el=document.createElement('div');el.className='hl-item'
-    el.innerHTML=`<div class="p">第 ${h.page} 页</div><div>${esc(h.text)}</div><button class="x" data-i="${notes.highlights.indexOf(h)}">×</button>`
-    el.addEventListener('click',e=>{
-      if(e.target.classList.contains('x')){
-        notes.highlights.splice(Number(e.target.dataset.i),1);saveNotes();closeSheets();$('hlListBtn').click();return
+    el.innerHTML=`<button class="btn library-row" data-jump><span class="p">第 ${h.page} 页</span><span class="excerpt">${esc(h.text)}</span></button><button class="btn" data-remove aria-label="删除第 ${h.page} 页标注">删除</button>`
+    el.querySelector('[data-jump]').onclick=()=>{closeSheets();jumpToPage(h.page)}
+    el.querySelector('[data-remove]').onclick=()=>{
+      if(paper!==CURRENT||!confirm('删除这条标注？'))return
+      const id=keyOfHighlight(h)
+      notes.highlights=notes.highlights.filter(item=>(item.key??item.slug)!==key||keyOfHighlight(item)!==id)
+      notes.removedHighlights.push({key,slug:paper.slug,id,base:{page:h.page,text:h.text,rects:Array.isArray(h.rects)?h.rects:[],color:h.color||'yellow'}})
+      if(saveNotes()){
+        const wrap=$('pages').querySelector('.pg[data-num="'+h.page+'"]')
+        if(wrap)paintHighlights(wrap,paper)
+        closeSheets();$('hlListBtn').click()
       }
-      closeSheets();jumpToPage(h.page)
-    })
+    }
     list.append(el)
   })
 })
@@ -687,21 +949,38 @@ $('hlListBtn').addEventListener('click',()=>{
 // 笔记
 $('notesBtn').addEventListener('click',()=>{
   if(!CURRENT)return
-  const val=notes.notes[CURRENT.slug]||''
-  const sheet=openSheet(`<h3>本篇笔记</h3><div class="field"><textarea id="noteTa" rows="8" placeholder="用 Markdown 记录想法、疑问和待办…">${esc(val)}</textarea></div><div class="row2"><button class="btn primary" id="noteSave">保存</button><button class="btn" id="noteClear">清空</button></div>`)
+  const paper=CURRENT,key=lookupKey(paper),val=notes.drafts[key]??notes.notes[key]??paper.note??''
+  const sheet=openSheet(`<h3>本篇笔记</h3><div class="field"><label for="noteTa">笔记</label><textarea id="noteTa" maxlength="200000" rows="8" placeholder="用 Markdown 记录想法、疑问和待办…">${esc(val)}</textarea></div><div class="row2"><button class="btn primary" id="noteSave">保存</button><button class="btn" id="noteClear">清空草稿</button></div>`)
+  const input=sheet.querySelector('#noteTa')
+  const keep=()=>{
+    if(CURRENT!==paper)return
+    if(input.value===(notes.notes[key]??paper.note??''))delete notes.drafts[key]
+    else notes.drafts[key]=input.value
+    saveNotes()
+  }
+  input.oninput=keep;sheet._onClose=keep
   sheet.querySelector('#noteSave').addEventListener('click',()=>{
-    notes.notes[CURRENT.slug]=sheet.querySelector('#noteTa').value;saveNotes();sheet.remove();toast('笔记已保存')
+    notes.notes[key]=input.value.trim();delete notes.drafts[key]
+    if(saveNotes()){sheet._onClose=null;closeSheets();toast('笔记已保存')}
   })
   sheet.querySelector('#noteClear').addEventListener('click',()=>{
-    notes.notes[CURRENT.slug]='';saveNotes();sheet.remove();toast('笔记已清空')
+    input.value='';keep();input.focus()
   })
 })
 
 // ============ 专注计时（25 分钟阅读 + 5 分钟休息） ============
-let focus={running:false,phase:'reading',remain:25*60,timer:null,seconds:0}
+let focus={running:false,phase:'reading',remain:25*60,timer:null,paperKey:null,startedAt:0}
+function pauseFocus(){
+  if(!focus.running)return
+  const elapsed=Math.min(focus.remain,Math.floor((Date.now()-focus.startedAt)/1000))
+  if(focus.phase==='reading'&&elapsed>0)notes.readSeconds[focus.paperKey]=(notes.readSeconds[focus.paperKey]||0)+elapsed
+  focus.remain-=elapsed;focus.running=false;clearInterval(focus.timer);focus.timer=null
+  saveNotes();focusRender()
+}
 function focusRender(){
-  const m=Math.floor(focus.remain/60),s=focus.remain%60
-  const pct=100-focus.remain/(focus.phase==='reading'?1500:300)*100
+  const left=Math.max(0,focus.remain-(focus.running?Math.floor((Date.now()-focus.startedAt)/1000):0))
+  const m=Math.floor(left/60),s=left%60
+  const pct=100-left/(focus.phase==='reading'?1500:300)*100
   const sheet=document.querySelector('.sheet')
   if(!sheet)return
   const ring=sheet.querySelector('.focus-ring')
@@ -713,20 +992,22 @@ function focusRender(){
   }
 }
 $('focusBtn').addEventListener('click',()=>{
+  if(!CURRENT)return
+  const key=lookupKey(CURRENT)
+  if(focus.paperKey!==key){pauseFocus();focus.phase='reading';focus.remain=1500;focus.paperKey=key}
   const sheet=openSheet(`<h3>阅读专注</h3>
     <div class="focus-ring" style="--pct:0%"><div class="inner"><div class="time">25:00</div><div class="phase">专注阅读</div></div></div>
     <div class="row2"><button class="btn primary" id="focusToggle">${focus.running?'暂停':'开始'}</button><button class="btn" id="focusReset">重置</button></div>
-    <div class="hint">25 分钟专注阅读 + 5 分钟休息。计时期间自动累计本篇阅读时长，可随时暂停；最小化 App 也会继续计时。</div>`)
+    <div class="hint">25 分钟阅读，5 分钟休息。切换论文或离开应用时暂停。</div>`)
   sheet.querySelector('#focusToggle').addEventListener('click',()=>{
-    focus.running=!focus.running
-    if(focus.running&&!focus.timer){
+    if(focus.running)pauseFocus()
+    else{
+      focus.running=true;focus.startedAt=Date.now()
       focus.timer=setInterval(()=>{
-        if(!focus.running)return
-        focus.remain--
-        if(focus.phase==='reading'&&focus.seconds<Number.MAX_SAFE_INTEGER){focus.seconds++;trackRead()}
-        if(focus.remain<=0){
-          if(focus.phase==='reading'){focus.phase='break';focus.remain=300;toast('专注结束，休息 5 分钟')}
-          else{focus.phase='reading';focus.remain=1500;toast('休息结束，继续专注')}
+        if(Date.now()-focus.startedAt>=focus.remain*1000){
+          pauseFocus()
+          if(focus.phase==='reading'){focus.phase='break';focus.remain=300;toast('专注结束，可开始休息')}
+          else{focus.phase='reading';focus.remain=1500;toast('休息结束，可继续专注')}
         }
         focusRender()
       },1000)
@@ -734,125 +1015,235 @@ $('focusBtn').addEventListener('click',()=>{
     focusRender()
   })
   sheet.querySelector('#focusReset').addEventListener('click',()=>{
-    focus.running=false;clearInterval(focus.timer);focus.timer=null
+    pauseFocus()
     focus.phase='reading';focus.remain=1500;focusRender();toast('已重置')
   })
   focusRender()
 })
-function trackRead(){
-  if(!CURRENT)return
-  notes.readSeconds[CURRENT.slug]=(notes.readSeconds[CURRENT.slug]||0)+1
-  if(focus.seconds%30===0)saveNotes()
-}
-
 // ============ AI ============
 function openAI(prefill=''){
   if(!CURRENT)return toast('先打开一篇文献')
+  if(!DOC)return toast('等待 PDF 加载完成后使用 AI')
+  const paper=CURRENT,doc=DOC,epoch=readerEpoch,key=lookupKey(paper),settings=cfg()
   const sheet=openSheet(`
     <h3>AI 问答 — ${esc(CURRENT.title.slice(0,30))}…</h3>
     <div id="qaLog"></div>
-    <div class="field"><textarea id="qaQ" rows="2" placeholder="这篇的核心结论是什么？">${esc(prefill)}</textarea></div>
+    <div class="field"><label for="qaQ">问题</label><textarea id="qaQ" rows="2" placeholder="这篇的核心结论是什么？">${esc(prefill)}</textarea></div>
     <div class="row2"><button class="btn primary" id="qaSend">提问</button><button class="btn" id="sumBtn">结构化精读</button></div>
-    <div class="hint">${hasLLM()?`当前引擎：${esc(cfg().model)}`:'未配置 AI 接口：问答 / 精读不可用；划词与对照翻译仍可免 Key 使用。在设置里填 Base / Key / Model 即可启用。'}</div>`)
+    <div class="hint">${hasLLM()?`当前模型：${esc(settings.model)}。本次操作会发送论文正文。`:'可以在设置中配置模型接口后使用问答和精读。'}</div>`)
+  const signal=sheet._controller.signal,ask=sheet.querySelector('#qaSend'),summarize=sheet.querySelector('#sumBtn')
+  const available=()=>sheet.isConnected&&!signal.aborted&&epoch===readerEpoch
+  async function collectPages(){
+    const pages=[]
+    let chars=0
+    for(let i=1;i<=doc.numPages&&chars<90000;i++){
+      if(!available())throw new DOMException('请求取消','AbortError')
+      const pg=await doc.getPage(i),tc=await pg.getTextContent()
+      const text=tc.items.map(it=>it.str).join(' ')
+      if(text.trim()){pages.push('[第 '+i+' 页]\n'+text);chars+=text.length}
+    }
+    if(!pages.length)throw new Error('PDF 没有可提取的文字')
+    return pages.join('\n\n').slice(0,90000)
+  }
   sheet.querySelector('#qaQ').focus()
   sheet.querySelector('#qaSend').addEventListener('click',async()=>{
     const q=sheet.querySelector('#qaQ').value.trim(),log=sheet.querySelector('#qaLog')
     if(!q)return
     if(!hasLLM()){log.innerHTML='<div class="qa-msg">请先在设置里配置 AI 接口</div>';return}
     log.insertAdjacentHTML('beforeend',`<div class="qa-msg user">${esc(q)}</div><div class="qa-msg">思考中…</div>`)
-    sheet.querySelector('#qaSend').disabled=true
+    const entry=log.lastElementChild
+    ask.disabled=summarize.disabled=true
     try{
-      const pages=[]
-      for(let i=1;i<=Math.min(PAGE_COUNT,30);i++){
-        const pg=await DOC.getPage(i),tc=await pg.getTextContent()
-        pages.push(tc.items.map(it=>it.str).join(' '))
-      }
+      const text=await collectPages()
+      if(!available())return
       const ans=await llmOnce([
         {role:'system',content:'你是严谨的学术问答助手。仅依据给定论文正文回答，标注页码如 [3]；中文回答；术语首次出现给英文；论文未覆盖的明确说明。'},
-        {role:'user',content:`【论文：${CURRENT.title}】\n${pages.join('\n\n').slice(0,90000)}\n\n【问题】${q}`}
-      ])
-      log.lastElementChild.textContent=ans
-    }catch(e){log.lastElementChild.textContent='⚠ '+String(e).slice(0,180)}
-    sheet.querySelector('#qaSend').disabled=false
+        {role:'user',content:`【论文：${paper.title}】\n${text}\n\n【问题】${q}`}
+      ],signal,settings)
+      if(available())entry.textContent=ans||'模型没有返回文字，可再次提问。'
+    }catch(e){if(available())entry.textContent='请求失败：'+String(e.message??e).slice(0,180)}
+    finally{ask.disabled=summarize.disabled=false}
   })
   sheet.querySelector('#sumBtn').addEventListener('click',async()=>{
     if(!hasLLM())return toast('请先在设置里配置 AI 接口')
     const log=sheet.querySelector('#qaLog')
     log.insertAdjacentHTML('beforeend','<div class="qa-msg">正在结构化精读…</div>')
+    const entry=log.lastElementChild
+    ask.disabled=summarize.disabled=true
     try{
-      const pages=[]
-      for(let i=1;i<=Math.min(PAGE_COUNT,30);i++){
-        const pg=await DOC.getPage(i),tc=await pg.getTextContent()
-        pages.push(tc.items.map(it=>it.str).join(' '))
-      }
+      const content=await collectPages()
+      if(!available())return
       const ans=await llmOnce([
         {role:'system',content:'输出严格 JSON（无围栏）：{"summary":"150字内小结","problem":"","method":"","dataset":"","metrics":"","results":"","limitations":"","novelty":"","future":""}，论文没有的字段写"未提及"。'},
-        {role:'user',content:`【${CURRENT.title}】\n${pages.join('\n').slice(0,90000)}`}
-      ])
+        {role:'user',content:`【${paper.title}】\n${content}`}
+      ],signal,settings)
+      if(!available())return
       let text=ans.trim().replace(/^```(?:json)?/i,'').replace(/```$/,'')
       let obj=null
       try{obj=JSON.parse(text)}catch{
         const s=text.indexOf('{'),e=text.lastIndexOf('}')
         if(s>=0&&e>s)obj=JSON.parse(text.slice(s,e+1))
       }
-      if(obj){
-        notes.summaries[CURRENT.slug]=obj.summary||'';saveNotes()
+      if(obj&&typeof obj.summary==='string'&&obj.summary.trim()){
+        notes.summaries[key]=obj.summary.trim().slice(0,20000)
+        const saved=saveNotes()
         const fields=[['problem','研究问题'],['method','方法'],['dataset','数据'],['metrics','指标'],['results','结果'],['limitations','局限'],['novelty','创新'],['future','方向']]
-        log.lastElementChild.innerHTML=`<b>${esc(obj.summary||'')}</b>`+fields.map(([k,l])=>obj[k]&&obj[k]!=='未提及'?`<div style="margin-top:6px"><b>${l}：</b>${esc(obj[k])}</div>`:'').join('')
-        toast('精读结果已保存')
-      }else{log.lastElementChild.textContent=text.slice(0,2000)}
-    }catch(e){log.lastElementChild.textContent='⚠ '+String(e).slice(0,180)}
+        entry.innerHTML=`<b>${esc(obj.summary)}</b>`+fields.map(([k,l])=>obj[k]&&obj[k]!=='未提及'?`<div style="margin-top:6px"><b>${l}：</b>${esc(obj[k])}</div>`:'').join('')
+        if(saved)toast('精读结果已保存')
+      }else{entry.textContent=text.slice(0,2000)||'模型没有返回可保存的小结'}
+    }catch(e){if(available())entry.textContent='请求失败：'+String(e.message??e).slice(0,180)}
+    finally{ask.disabled=summarize.disabled=false}
   })
 }
 $('aiBtn').addEventListener('click',()=>openAI())
 
 // ============ 导出 / 打开 ============
 function buildExportJson(){
+  const deviceKey='cspaper.mobile.device'
+  let device=localStorage.getItem(deviceKey)
+  if(BRIDGE?.readerDeviceId)device=BRIDGE.readerDeviceId(device||'')
+  if(!device){device=uuid();localStorage.setItem(deviceKey,device)}
+  notes.sequence=Number(notes.sequence||0)+1
+  if(!saveNotes())throw new Error('批次无法保存，请检查设备空间')
+  const identity=p=>({slug:p.slug,...(LIB.format===2?{paperId:lookupKey(p)}:{})})
+  const find=new Map(LIB.papers.map(p=>[lookupKey(p),p]))
+  const fields=(source,name,base)=>LIB.papers.flatMap(p=>own(notes[source],lookupKey(p))
+    ?[{...identity(p),[name]:notes[source][lookupKey(p)],...(base?{base:base(p)}:{})}]:[])
+  const markings=source=>notes[source].flatMap(h=>{
+    const p=find.get(h.key??h.slug)
+    if(!p)return []
+    return [{...identity(p),id:h.id,...(source==='highlights'?{page:h.page,text:h.text,rects:h.rects,color:h.color}:{base:h.base})}]
+  })
   return JSON.stringify({
-    app:'CSPAPER-Mobile',exportedAt:new Date().toISOString(),
-    highlights:notes.highlights,
-    statuses:Object.entries(notes.statuses).map(([slug,status])=>({slug,status})),
-    summaries:Object.entries(notes.summaries).map(([slug,summary])=>({slug,summary})),
-    notes:Object.entries(notes.notes).map(([slug,text])=>({slug,text})),
-    progress:Object.entries(notes.progress).map(([slug,page])=>({slug,page})),
-    readSeconds:Object.entries(notes.readSeconds).map(([slug,seconds])=>({slug,seconds}))
+    app:'CSPAPER-Mobile',format:LIB.format,workspaceId:LIB.workspaceId,deviceId:device,sequence:notes.sequence,exportedAt:new Date().toISOString(),
+    highlights:markings('highlights'),removedHighlights:LIB.format===2?markings('removedHighlights'):[],
+    statuses:fields('statuses','status',p=>own(STATUS_LABEL,p.status)?p.status:'unread'),
+    summaries:fields('summaries','summary',p=>p.summary??''),
+    notes:fields('notes','text',p=>p.note??''),
+    progress:fields('progress','page',p=>p.last_page??0),
+    readSeconds:fields('readSeconds','seconds')
   })
 }
-$('exportBtn').addEventListener('click',async()=>{
-  const name=`CSPAPER-阅读数据-${new Date().toISOString().slice(0,10)}.csnotes.json`
-  const json=buildExportJson()
-  if(BRIDGE){
-    try{BRIDGE.saveExport(name,json);toast('已导出并发送，可发回电脑端合并');return}catch{}
+
+function legacyRecordsFor(lib,files,buffer){
+  if(LIB?.format!==1||lib.format!==2)return null
+  const matching=[]
+  const recorded=paper=>['statuses','summaries','notes','drafts','progress'].some(field=>own(notes[field],paper.slug))
+    ||notes.highlights.some(h=>(h.key??h.slug)===paper.slug)
+  const legacy=new Map(LIB.papers.filter(recorded).map(p=>[p.slug,p]))
+  for(const paper of lib.papers){
+    const old=legacy.get(paper.slug)
+    if(!old)continue
+    const oldItem=ZIPFILES[old.pdf??'pdfs/'+old.slug+'.pdf']
+    const newItem=files[paper.pdf??'pdfs/'+paper.slug+'.pdf']
+    if(oldItem.size!==newItem.size)continue
+    const before=sliceFile(ZIPBUF,oldItem),after=sliceFile(buffer,newItem)
+    if(before.every((byte,index)=>byte===after[index]))matching.push([old.slug,String(paper.id)])
   }
-  try{await navigator.clipboard.writeText(json);toast('导出内容已复制到剪贴板，粘贴发回电脑端')}
-  catch{
+  if(!matching.length||!confirm('找到 '+matching.length+' 篇与旧包一致的 PDF。将旧包的笔记、草稿、标注和阅读位置复制到当前工作区？'))return null
+  return {from:notes,matching}
+}
+
+function copyLegacyRecords(migration){
+  if(!migration)return
+  const {from,matching}=migration
+  for(const [slug,key] of matching){
+    for(const field of ['statuses','summaries','notes','drafts','progress']){
+      if(own(from[field],slug)&&!own(notes[field],key))notes[field][key]=from[field][slug]
+    }
+    for(const highlight of from.highlights.filter(h=>(h.key??h.slug)===slug)){
+      if(notes.highlights.some(h=>(h.key??h.slug)===key&&h.text===highlight.text&&h.page===highlight.page&&JSON.stringify(h.rects)===JSON.stringify(highlight.rects)))continue
+      notes.highlights.push({...highlight,key,id:highlight.id??'mobile-'+uuid()})
+    }
+    if(!notes.lastSlug&&from.lastSlug===slug){notes.lastSlug=key;notes.lastAt=from.lastAt}
+  }
+  saveNotes()
+}
+$('exportBtn').addEventListener('click',async()=>{
+  if(!LIB)return
+  const name=`CSPAPER-阅读数据-${new Date().toISOString().slice(0,10)}.csnotes.json`
+  try{
+    const json=buildExportJson()
+    if(BRIDGE){
+      if(!BRIDGE.saveExport(name,json))throw new Error('无法生成分享文件')
+      toast('阅读数据已生成，可选择保存或分享');return
+    }
     const blob=new Blob([json],{type:'application/json'})
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000)
     toast('已导出文件')
-  }
+  }catch(error){toast('导出失败：'+String(error.message??error),4200)}
 })
 
-async function openPackBuffer(buf,{persist=true}={}){
+async function openPackBuffer(buf,{persist}={}){
   toast('正在读取数据包…')
+  const files=await readZip(buf)
+  const manifest=files['library.json']
+  if(!manifest||manifest.size>8*1024*1024)throw new Error('文献清单缺失或超过大小限制')
+  const lib=JSON.parse(new TextDecoder().decode(sliceFile(buf,manifest)))
+  if(lib?.app!=='CSPAPER'||![1,2].includes(lib.format)||!Array.isArray(lib.papers)||!lib.papers.length
+    ||(lib.format===2&&!/^ws_[a-z0-9-]{1,96}$/i.test(lib.workspaceId??'')))throw new Error('此数据包的格式无效或需要更新的版本')
+  const seen=new Set()
+  for(const paper of lib.papers){
+    if(typeof paper.slug!=='string'||typeof paper.title!=='string'||!paper.title.trim())throw new Error('数据包缺少文献标题或标识')
+    const key=lib.format===2?String(paper.id??''):paper.slug
+    if(!key||seen.has(key)||['__proto__','prototype','constructor'].includes(key)||lib.format===2&&!/^\d+$/.test(key))throw new Error('数据包含无效或重复的文献标识')
+    seen.add(key)
+    if(!own(STATUS_LABEL,paper.status))paper.status='unread'
+    if(typeof paper.category!=='string'||!paper.category)paper.category='未分类'
+    if(typeof paper.authors!=='string')paper.authors=''
+    const file=files[paper.pdf??`pdfs/${paper.slug}.pdf`]
+    if(!file||!new TextDecoder().decode(sliceFile(buf,file).subarray(0,1024)).includes('%PDF-'))throw new Error('附件缺失或无效：'+paper.title.slice(0,80))
+  }
+  lib.highlights=Array.isArray(lib.highlights)?lib.highlights.filter(h=>h&&typeof h.text==='string'&&Number.isInteger(h.page)&&h.page>0):[]
+  const migration=legacyRecordsFor(lib,files,buf)
+  if(persist)await persist(buf)
+  if(CURRENT)closeReader()
   bilCache.clear()
   ZIPBUF=buf
-  ZIPFILES=await readZip(buf)
-  const libRaw=sliceFile(buf,ZIPFILES['library.json'])
-  LIB=JSON.parse(new TextDecoder().decode(libRaw))
+  ZIPFILES=files
+  LIB=lib
+  restoreNotes(lib.format===2?'cspaper.mobile.library.'+lib.workspaceId:NOTES_KEY)
+  copyLegacyRecords(migration)
+  filter.q='';filter.status='all'
   $('exportBtn').style.display=''
   document.title=`CSPAPER Mobile · ${LIB.papers.length} 篇`
   renderLibrary()
   toast(`已载入 ${LIB.papers.length} 篇文献`)
-  if(persist)void persistPack(buf)
 }
 async function openPackFile(file){
+  if(openingPack)return
+  openingPack=true;$('openBtn').disabled=true
   try{
+    if(file.size>maxPackBytes)throw new Error('数据包超过 96 MB，请在电脑分批导出')
     const buf=await file.arrayBuffer()
-    await openPackBuffer(buf)
-  }catch(err){toast(err.message||String(err))}
+    await openPackBuffer(buf,{persist:buffer=>idb.put(buffer)})
+  }catch(err){toast('读取数据包失败：'+String(err.message??err),5000)}
+  finally{openingPack=false;$('openBtn').disabled=false}
 }
-$('openBtn').addEventListener('click',()=>$('fileInput').click())
-$('openBtn2').addEventListener('click',()=>$('fileInput').click())
+async function acceptNativePack(){
+  if(!BRIDGE?.hasPendingPack())return false
+  if(openingPack){setTimeout(acceptNativePack,100);return false}
+  openingPack=true;$('openBtn').disabled=true
+  try{
+    await openPackBuffer(await nativeLoadPack(true),{persist:()=>{
+      if(!BRIDGE.commitPendingPack())throw new Error('保存失败，可继续使用原文库')
+    }})
+    return true
+  }catch(err){
+    BRIDGE.discardPendingPack()
+    toast('读取数据包失败：'+String(err.message??err),5000)
+    return false
+  }finally{openingPack=false;$('openBtn').disabled=false}
+}
+window.cspaperOpenPendingPack=acceptNativePack
+function choosePack(){
+  if(openingPack)return
+  if(BRIDGE)BRIDGE.selectPack()
+  else $('fileInput').click()
+}
+$('openBtn').onclick=choosePack
+$('openBtn2').onclick=choosePack
 $('fileInput').addEventListener('change',async e=>{
   const f=e.target.files[0]
   if(f)await openPackFile(f)
@@ -864,64 +1255,82 @@ $('settingsBtn').addEventListener('click',()=>{
   const c=cfg()
   const sheet=openSheet(`
     <h3>设置</h3>
-    <div class="field"><label>翻译目标语言</label><select id="stTarget">${['中文','英文','日文','韩文'].map(t=>`<option${(c.translateTarget||'中文')===t?' selected':''}>${t}</option>`).join('')}</select></div>
-    <div class="field"><label>AI 接口 Base（OpenAI 兼容）</label><input id="stBase" placeholder="https://open.bigmodel.cn/api/paas/v4" value="${esc(c.base??'')}"></div>
-    <div class="field"><label>API Key</label><input id="stKey" type="password" placeholder="sk-…" value="${esc(c.key??'')}"></div>
-    <div class="field"><label>模型</label><input id="stModel" placeholder="glm-4.6 / deepseek-chat / …" value="${esc(c.model??'')}"></div>
+    <div class="field"><label for="stAppearance">外观</label><select id="stAppearance">${[['light','蓝白'],['dark','深色'],['system','跟随系统']].map(([value,label])=>`<option value="${value}"${appearance()===value?' selected':''}>${label}</option>`).join('')}</select></div>
+    <div class="field"><label for="stTarget">翻译目标语言</label><select id="stTarget">${['中文','英文','日文','韩文'].map(t=>`<option${(c.translateTarget||'中文')===t?' selected':''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><label for="stBase">AI 接口 Base（OpenAI 兼容）</label><input id="stBase" type="url" placeholder="https://open.bigmodel.cn/api/paas/v4" value="${esc(c.base??'')}"></div>
+    <div class="field"><label for="stKey">API Key</label><input id="stKey" type="password" value="${esc(c.key??'')}"></div>
+    <div class="field"><label for="stModel">模型</label><input id="stModel" value="${esc(c.model??'')}"></div>
     <div class="row2"><button class="btn primary" id="stSave">保存</button><button class="btn" id="stTest">测试连接</button></div>
-    <div class="row2"><button class="btn" id="stForget" style="color:var(--warn)">清除本地数据包</button></div>
-    <div class="hint">不配置也能用：划词与对照翻译走免费通道。配置后翻译质量更高，并解锁 AI 问答与结构化精读。Key 仅保存在本机。</div>`)
+    ${LIB?'<div class="row2"><button class="btn" id="stForget" style="color:var(--warn)">清除本地数据包</button></div>':''}
+    <div class="hint" id="stFeedback" role="status">翻译和 AI 需联网，使用时所选文本会发送给相应服务。</div>`)
   sheet.querySelector('#stSave').addEventListener('click',()=>{
-    saveAiCfg({base:sheet.querySelector('#stBase').value.trim(),key:sheet.querySelector('#stKey').value.trim(),model:sheet.querySelector('#stModel').value.trim(),translateTarget:sheet.querySelector('#stTarget').value})
-    sheet.remove();toast('设置已保存')
+    const mode=sheet.querySelector('#stAppearance').value
+    try{
+      if(BRIDGE?.saveReaderTheme){
+        if(!BRIDGE.saveReaderTheme(mode))throw new Error('外观设置未写入')
+      }else localStorage.setItem(themeKey,mode)
+      saveAiCfg({base:sheet.querySelector('#stBase').value.trim(),key:sheet.querySelector('#stKey').value.trim(),model:sheet.querySelector('#stModel').value.trim(),translateTarget:sheet.querySelector('#stTarget').value})
+      applyAppearance(mode);closeSheets();toast('设置已保存')
+    }catch(error){sheet.querySelector('#stFeedback').textContent='保存失败：'+error.message}
   })
   sheet.querySelector('#stTest').addEventListener('click',async()=>{
     const c2={base:sheet.querySelector('#stBase').value.trim(),key:sheet.querySelector('#stKey').value.trim(),model:sheet.querySelector('#stModel').value.trim()}
     if(!c2.base||!c2.key||!c2.model)return toast('请先填写 Base / Key / Model')
-    toast('测试中…')
+    const status=sheet.querySelector('#stFeedback'),button=sheet.querySelector('#stTest')
+    status.textContent='正在测试连接…';button.disabled=true
     try{
-      saveAiCfg({...c2,translateTarget:sheet.querySelector('#stTarget').value})
-      await llmOnce([{role:'user',content:'回复 ok'}])
-      toast('连接成功')
-    }catch(e){toast('失败：'+String(e).slice(0,120),3600)}
+      await llmOnce([{role:'user',content:'回复 OK'}],sheet._controller.signal,c2)
+      status.textContent='连接成功'
+    }catch(e){status.textContent='连接失败：'+String(e.message??e).slice(0,120)}
+    finally{button.disabled=false}
   })
-  sheet.querySelector('#stForget').addEventListener('click',async()=>{
+  sheet.querySelector('#stForget')?.addEventListener('click',async event=>{
     if(!confirm('确定清除本地数据包？阅读记录会保留，文献需要重新导入。'))return
-    if(BRIDGE)try{BRIDGE.clearPack()}catch{}
-    await idb.clear().catch(()=>{})
+    const button=event.currentTarget;button.disabled=true
+    try{
+      if(BRIDGE){if(!BRIDGE.clearPack())throw new Error('无法删除设备文件')}
+      else await idb.clear()
+    }catch(error){button.disabled=false;sheet.querySelector('#stFeedback').textContent='清除失败：'+error.message;return}
     LIB=null;ZIPBUF=null;ZIPFILES=null
     $('exportBtn').style.display='none'
     document.title='CSPAPER Mobile'
     renderLibrary()
-    sheet.remove();toast('已清除数据包')
+    closeSheets();toast('已清除数据包')
   })
 })
 
 // ============ 启动：恢复上次的数据包 ============
 async function init(){
+  applyAppearance()
+  restoreNotes(NOTES_KEY)
   try{await idb.open()}catch{}
+  if(BRIDGE){
+    if(await acceptNativePack())return
+    if(BRIDGE.hasPack()){
+      try{await openPackBuffer(await nativeLoadPack(false));return}
+      catch(e){toast('恢复数据包失败：'+String(e.message??e),5000)}
+    }
+    return
+  }
   // URL ?pack= （浏览器测试用）
   const packParam=new URLSearchParams(location.search).get('pack')
-  if(packParam){
+  if(packParam&&new URL(packParam,location.href).origin===location.origin){
     try{
       const r=await fetch(packParam)
       if(!r.ok)throw new Error('HTTP '+r.status)
-      await openPackBuffer(await r.arrayBuffer())
+      await openPackBuffer(await r.arrayBuffer(),{persist:buf=>idb.put(buf)})
       return
     }catch(e){toast('读取数据包失败：'+(e.message||e))}
   }
-  if(BRIDGE&&BRIDGE.hasPack()){
-    try{
-      const buf=await nativeLoadPack()
-      if(buf){await openPackBuffer(buf,{persist:false});return}
-    }catch(e){toast('恢复数据包失败：'+String(e).slice(0,80))}
-  }
   try{
     const buf=await idb.get()
-    if(buf){await openPackBuffer(buf,{persist:false});return}
-  }catch{}
+    if(buf){await openPackBuffer(buf);return}
+  }catch(error){if(idb.db)toast('恢复数据包失败：'+String(error.message??error),5000)}
 }
 void init()
+if((location.protocol==='https:'||location.protocol==='http:')&&'serviceWorker' in navigator){
+  navigator.serviceWorker.register('./offline.js').catch(()=>{})
+}
 </script>
 </body>
 </html>

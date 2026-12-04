@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+def mobileTypefaces = layout.buildDirectory.dir('generated/mobileTypefaces')
+def syncMobileTypefaces = tasks.register('syncMobileTypefaces', Sync) {
+    from(rootProject.file('../mobile/typefaces'))
+    into(mobileTypefaces.map { it.dir('www/typefaces') })
+}
+
 // 读取签名配置（密钥库随仓库分发，保证后续 APK 可平滑升级）
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('keystore.properties')
@@ -12,13 +18,14 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace 'com.jensenyao.cspaper'
     compileSdk 35
+    sourceSets.main.assets.srcDir(mobileTypefaces)
 
     defaultConfig {
         applicationId "com.jensenyao.cspaper"
         minSdk 24
         targetSdk 35
-        versionCode 26
-        versionName "0.25.1"
+        versionCode 27
+        versionName "0.26.0"
     }
 
     signingConfigs {
@@ -59,6 +66,8 @@ android {
         }
     }
 }
+
+tasks.named('preBuild').configure { dependsOn(syncMobileTypefaces) }
 
 // AndroidX 只为 FileProvider；WebView / pdf.js 全部内置，无其他第三方依赖
 dependencies {

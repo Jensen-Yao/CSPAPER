@@ -1,3 +1,4 @@
+import { DockLayout } from './DockLayout'
 // 统计仪表盘（W7 重制）：4 数字卡 + 六形态大画布（词云 / 气泡 / 树图 / 时序 / 热力 / 排行）
 // + 月度导入/阅读 + 阅读时长 Top10 + 状态分布 + 点击词/作者/分类弹论文列表。
 // 全部 canvas + CSS 自绘，零第三方依赖。visible 时并行拉 statsOverview / statsExtra / listPapers。
@@ -1063,14 +1064,14 @@ export default function StatsView({ visible, onOpen }: Props): JSX.Element | nul
   return (
     <div className="st2-view">
       {/* 顶部数字卡 */}
-      <div className="st2-cards">
+      <DockLayout className="st2-cards" group="reading-stats-metrics">
         {cards.map((c) => (
-          <div key={c.label} className="st2-card" style={{ ['--st2-accent' as string]: c.color }}>
+          <div data-panel={c.label} data-label={c.label} key={c.label} className="st2-card" style={{ ['--st2-accent' as string]: c.color }}>
             <div className="st2-num">{c.num}</div>
             <div className="st2-label">{c.label}</div>
           </div>
         ))}
-      </div>
+      </DockLayout>
 
       {/* 六形态大画布 */}
       <div className="st2-panel">
@@ -1124,20 +1125,20 @@ export default function StatsView({ visible, onOpen }: Props): JSX.Element | nul
       </div>
 
       {/* 月度时间线 + 阅读时长 Top10 */}
-      <div className="st2-grid">
-        <div className="st2-panel">
+      <DockLayout className="st2-grid" group="reading-stats-charts">
+        <div data-panel="monthly" data-label="月度趋势" className="st2-panel">
           <div className="st2-head">
             <div className="st2-head-title">月度导入与阅读时长</div>
           </div>
           <canvas ref={monthlyRef} className="st2-canvas" style={{ height: 200 }} />
         </div>
-        <div className="st2-panel">
+        <div data-panel="top" data-label="阅读时长排行" className="st2-panel">
           <div className="st2-head">
             <div className="st2-head-title">阅读时长 Top 10（点击打开）</div>
           </div>
           <canvas ref={topRef} className="st2-canvas" style={{ height: 200 }} />
         </div>
-      </div>
+      </DockLayout>
 
       {/* 阅读状态分布 */}
       <div className="st2-panel">

@@ -4,11 +4,13 @@ import path from 'node:path'
 import fs from 'node:fs'
 import * as dbmod from '../db'
 import { buildIndex, isIndexRunning, indexNeedsRebuild } from '../ingest'
-import { detectZoteroDataDir, previewZoteroForUi, importFromZotero, type ZoteroImportItem } from '../zotero'
+import { detectZoteroDataDir, previewZoteroForUi, importFromZotero, exportZoteroRis, type ZoteroImportItem } from '../zotero'
+import { writeFilesAtomically, parseFrontmatter, readPaperMarkdown } from '../paper-files'
+import { zoteroSelection } from '../../shared/zotero-link'
 import { previewZoteroRepairs, repairZoteroPdfs } from '../zotero-repair'
 import { previewOaRepairs, applyOaRepairs } from '../oa-repair'
 import { parseRecords, importRecords, type RecordEntry } from '../records'
-import { exportMobilePack, mergeMobileNotes } from '../mobilepack'
+import { exportMobilePack, mergeMobileNotes, previewMobileNotes } from '../mobilepack'
 import { bridgeStatus } from '../bridge'
 import { LAUNCHER_DIR, LAUNCHER_FILE } from '../launcher'
 import type { IpcCtx } from './context'
@@ -19,7 +21,7 @@ export function registerEcoIpc(ctx: IpcCtx): void {
   ipcMain.handle('settings:get', () => dbmod.getSettings())
   ipcMain.handle('settings:save', (_e, patch) => dbmod.saveSettings(patch))
 
-  // Zotero 文献库迁移：探测数据目录 → 预览（只读副本，Zotero 开着也能读）→ 选择导入
+  // Zotero 文献库迁移：定位数据目录、只读预览、选择导入。
   ipcMain.handle('zotero:detect', () => detectZoteroDataDir())
   ipcMain.handle('zotero:pick-dir', async () => {
     const r = await dialog.showOpenDialog(ctx.getWin()!, { properties: ['openDirectory'], message: '选择 Zotero 数据目录（内含 zotero.sqlite）' })
@@ -27,6 +29,24 @@ export function registerEcoIpc(ctx: IpcCtx): void {
   })
   ipcMain.handle('zotero:preview', (_e, dataDir?: string) => previewZoteroForUi(dataDir))
   ipcMain.handle('zotero:import', (_e, items: ZoteroImportItem[]) => importFromZotero(items, send))
+  ipcMain.handle('zotero:open-item', async (_e,id:number)=>{
+    const paper=dbmod.getDb().prepare('SELECT path,slug FROM active_papers WHERE id=?').get(id) as {path:string;slug:string}|undefined
+    const target=paper&&zoteroSelection(parseFrontmatter(readPaperMarkdown(paper.path,paper.slug).raw),paper.slug)
+    if(!target)throw new Error('当前条目没有关联 Zotero 文献')
+    try { await shell.openExternal(target.uri) } catch { throw new Error('无法打开 Zotero，请确认已安装桌面版并已关联 zotero:// 链接') }
+  })
+  ipcMain.handle('zotero:export-ris', async (_e, ids?: number[]) => {
+    const workspace=dbmod.getSettings().libraryPath
+    const selected=Array.isArray(ids)?new Set(ids.filter(Number.isSafeInteger)):null
+    const papers=dbmod.listPapers().filter(paper=>!selected||selected.has(paper.id))
+    if(!papers.length)throw new Error('当前工作区没有可导出的题录')
+    const picked=await dialog.showSaveDialog(ctx.getWin()!,{title:'导出 RIS 题录到 Zotero',defaultPath:'CSPAPER-题录.ris',
+      filters:[{name:'RIS 题录文件',extensions:['ris']}]})
+    if(picked.canceled||!picked.filePath)return null
+    if(dbmod.getSettings().libraryPath!==workspace)throw new Error('工作区已切换，请重新选择文献')
+    writeFilesAtomically([{path:picked.filePath,content:exportZoteroRis(papers)}])
+    return {papers:papers.length}
+  })
   ipcMain.handle('zotero:repair-preview', (_e, dataDir?: string) => previewZoteroRepairs(dataDir))
   ipcMain.handle('zotero:repair-apply', async (_e, dataDir?: string, paperIds?: number[]) => {
     const result=await repairZoteroPdfs(dataDir,paperIds?.map(Number).filter(Number.isInteger))
@@ -79,7 +99,7 @@ export function registerEcoIpc(ctx: IpcCtx): void {
   ipcMain.handle('records:import', (_e, entries: RecordEntry[], category: string) => importRecords(entries, category, send))
 
   // 移动端数据互导：导出 .cspack 数据包 / 合并手机端阅读数据
-  ipcMain.handle('mobile:export-pack', async () => {
+  ipcMain.handle('mobile:export-pack', async (_event, category?: string) => {
     const d = new Date()
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
     const r = await dialog.showSaveDialog(ctx.getWin()!, {
@@ -88,7 +108,7 @@ export function registerEcoIpc(ctx: IpcCtx): void {
       filters: [{ name: 'CSPAPER 数据包', extensions: ['cspack'] }]
     })
     if (r.canceled || !r.filePath) return null
-    return exportMobilePack(r.filePath, send)
+    return exportMobilePack(r.filePath, send, typeof category === 'string' && category ? category : undefined)
   })
   ipcMain.handle('mobile:merge-notes', async () => {
     const r = await dialog.showOpenDialog(ctx.getWin()!, {
@@ -97,7 +117,19 @@ export function registerEcoIpc(ctx: IpcCtx): void {
       properties: ['openFile']
     })
     if (r.canceled || !r.filePaths[0]) return null
-    const result = mergeMobileNotes(r.filePaths[0])
+    const preview = previewMobileNotes(r.filePaths[0])
+    const p = preview.result
+    const summary = [`新增标注 ${p.mergedHighlights} 条，删除标注 ${p.removedHighlights} 条`,
+      `状态 ${p.mergedStatus} 项，小结 ${p.mergedSummaries} 项，笔记 ${p.mergedNotes} 篇`,
+      `阅读位置 ${p.mergedProgress} 篇，时长 ${p.readSeconds} 秒`,
+      `跳过 ${p.skipped} 项，保留桌面版本 ${p.conflicts.length} 项`,
+      ...p.conflicts.slice(0, 8)].join('\n')
+    const confirmation = await dialog.showMessageBox(ctx.getWin()!, {
+      type: 'question', message: '合并手机阅读数据', detail: summary,
+      buttons: ['取消', '合并'], defaultId: 1, cancelId: 0
+    })
+    if (confirmation.response !== 1) return null
+    const result = mergeMobileNotes(preview)
     send('papers:changed', { ids: [] })
     return result
   })
@@ -173,8 +205,8 @@ export function registerZoteroApiIpc(ctx: IpcCtx): void {
           mode,
           onProgress: (p) => ctx.send('zotero:progress', p)
         })
-        if (r.ok) ctx.send('zotero:sync-done', { ok: true, imported: r.imported, skipped: r.skipped, failed: r.failed, fetched: r.fetched, errors: r.errors ?? [] })
-        else ctx.send('zotero:sync-done', { ok: false, error: r.error, errors: r.errors ?? [] })
+        if(r.imported>0)ctx.send('papers:changed',{ids:[]})
+        ctx.send('zotero:sync-done', {ok:r.ok,imported:r.imported,skipped:r.skipped,failed:r.failed,fetched:r.fetched,preserved:r.preserved??0,error:r.error,errors:r.errors??[]})
       } catch (err) {
         // 异步 IIFE 必须 catch：否则重复 handle/网络异常被吞，UI 的 sync-done 永不到达而卡死
         ctx.send('zotero:sync-done', { ok: false, error: String(err).slice(0, 200), errors: [String(err).slice(0, 200)] })

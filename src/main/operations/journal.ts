@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
 import type Database from 'better-sqlite3'
-import { writeFilesAtomically, type AtomicFileEdit } from '../paper-files'
+import { isWithinDirectory, notesFromMarkdown, writeFilesAtomically, type AtomicFileEdit } from '../paper-files'
 
 export type OperationState='pending'|'committed'|'failed'|'rolled_back'|'needs_review'|'conflict'
 export interface OperationRecord { id:string;kind:string;target:string;expected_version:string|null;before_digest_json:string;after_digest_json:string;backup_dir:string;state:OperationState;error:string|null;created_at:string;updated_at:string }
@@ -68,4 +68,40 @@ export function recoverOperations(db:Database.Database):OperationRecord[] {
     out.push(row(db.prepare('SELECT * FROM operation_journal WHERE id=?').get(record.id) as Record<string,unknown>))
   }
   return out
+}
+
+
+export interface RecoveryItem { id:string; title:string; kind:string; note:boolean; state:string; error:string|null }
+function recoveryRows(db:Database.Database,workspaceId:string):Array<OperationRecord & {title:string;root:string}> {
+  return db.prepare(`SELECT j.*,COALESCE(p.title,j.kind) title,w.normalized_root root FROM operation_journal j
+    JOIN workspaces w ON w.id=? LEFT JOIN papers p ON j.target=('paper:'||p.id) AND p.library_root=w.normalized_root
+    WHERE (p.id IS NOT NULL OR j.target=w.id) AND j.state IN ('failed','needs_review','conflict','rolled_back')
+    AND j.error IS NOT NULL ORDER BY j.updated_at DESC`).all(workspaceId) as Array<OperationRecord & {title:string;root:string}>
+}
+export function listRecoveryItems(db:Database.Database,workspaceId:string):RecoveryItem[] {
+  return recoveryRows(db,workspaceId).map(({id,title,kind,state,error})=>({id,title,kind,state,error,note:kind==='note.save'||kind==='note.append'}))
+}
+export function recoveryBackupDir(db:Database.Database,workspaceId:string,id:string):string {
+  const record=recoveryRows(db,workspaceId).find(item=>item.id===id)
+  if(!record||!isWithinDirectory(record.backup_dir,path.join(app.getPath('userData'),'operation-backups'))) throw new Error('找不到当前工作区的备份')
+  return record.backup_dir
+}
+export function recoverNote(db:Database.Database,workspaceId:string,id:string):string {
+  const record=recoveryRows(db,workspaceId).find(item=>item.id===id)
+  if(!record||!['note.save','note.append'].includes(record.kind))throw new Error('待恢复的笔记不存在')
+  const before=JSON.parse(record.before_digest_json) as Array<{path:string;sha256:string|null}>
+  const after=JSON.parse(record.after_digest_json) as Array<{path:string;sha256:string}>
+  const target=after[0]?.path
+  if(before.length!==1||after.length!==1||target!==before[0].path||!isWithinDirectory(target,record.root))throw new Error('备份目标与原文库不匹配')
+  const snapshot=fs.readFileSync(path.join(recoveryBackupDir(db,workspaceId,id),'after-0.tmp'))
+  if(digest(snapshot)!==after[0].sha256)throw new Error('备份校验失败，已保留文件')
+  const commit=()=>db.prepare("UPDATE operation_journal SET state='committed',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),id)
+  const current=digestFile(target)
+  if(current===after[0].sha256){commit();return '已确认原笔记写入完成'}
+  if(current===before[0].sha256){writeFilesAtomically([{path:target,content:snapshot}],commit);return '已恢复原笔记'}
+  db.transaction(()=>{
+    db.prepare('INSERT INTO standalone_notes(title,body_md,library_root) VALUES(?,?,?)').run(record.title+' · 恢复草稿',notesFromMarkdown(snapshot.toString('utf8')),record.root)
+    db.prepare("UPDATE operation_journal SET state='rolled_back',error=NULL,updated_at=? WHERE id=?").run(new Date().toISOString(),id)
+  })()
+  return '原笔记已有修改，备份已另存为独立笔记'
 }

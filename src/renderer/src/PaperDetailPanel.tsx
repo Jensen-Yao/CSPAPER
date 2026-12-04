@@ -510,21 +510,30 @@ export default function PaperDetailPanel({ paper, onClose, onOpen, onSummarized,
               <Icon.Info size={14} />,
               '信息',
               <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                  <button
+                <div style={{ display:'flex', alignItems:'center', flexWrap:'wrap', gap:6, marginBottom:8 }}>
+                  {detail.zoteroLibrary&&<button className="cmp-mini" onClick={()=>void window.api.zoteroOpenItem(paper.id).catch(e=>flashMsg(String(e).replace(/^Error: /,'')))}>在 Zotero 打开</button>}
+                  {detail.zoteroLibrary==='personal'&&<button
                     className="cmp-mini"
-                    title="把本篇的本地高亮写回 Zotero（作为 annotation 子条目；仅 Zotero 同步来源的文献可用）"
-                    onClick={() => {
+                    title="把保存的笔记和带页码摘录写入关联 Zotero 条目的阅读笔记"
+                    disabled={zpBusy}
+                    onClick={async () => {
+                      const confirmed=await dlg.confirm({title:'写回 Zotero 阅读笔记？',message:`将向 Zotero 个人文库发送《${paper.title}》已保存的笔记和带页码摘录。远端已有手工修改时会保留双方版本。`,okText:'写回'})
+                      if(!confirmed||currentPaperId.current!==paper.id)return
                       setZpBusy(true)
-                      void window.api
-                        .zoteroPushHighlights(paper.id)
-                        .then((r) => flashMsg(`已写回 ${r.pushed} 条高亮到 Zotero`))
-                        .catch((e2) => flashMsg(String(e2).replace(/^Error: /, '').slice(0, 90)))
-                        .finally(() => setZpBusy(false))
+                      try{
+                        await saveMine()
+                        if(pendingNote.current?.id===paper.id)throw new Error('请先保存当前笔记')
+                        if(currentPaperId.current!==paper.id)return
+                        flashMsg((await window.api.zoteroPushHighlights(paper.id)).message)
+                      }catch(error){flashMsg(String(error).replace(/^Error: /,'').slice(0,140))}
+                      finally{setZpBusy(false)}
                     }}
                   >
-                    {zpBusy ? '写回中…' : '高亮写回 Zotero'}
-                  </button>
+                    {zpBusy ? '写回中…' : '写回 Zotero 阅读笔记'}
+                  </button>}
+                  <button className="cmp-mini" onClick={() => void window.api.zoteroExportRis([paper.id]).then(result=>{
+                    if(result)flashMsg('RIS 已导出，可在 Zotero 用「文件 → 导入」打开')
+                  }).catch(error=>flashMsg(String(error).replace(/^Error: /,'').slice(0,140)))}>导出 RIS</button>
                   {zpMsg && <span className="ov-dim">{zpMsg}</span>}
                 </div>
                 <div className="pd-colls">

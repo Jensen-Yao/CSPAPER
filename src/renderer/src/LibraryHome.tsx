@@ -1,15 +1,14 @@
+import { DockLayout } from './DockLayout'
+import { useDialog } from './Dialog'
 import AddLiteratureMenu from './AddLiteratureMenu'
-import { dispatchWorkspaceAction } from './workspace-actions'
+import { compareSelectedPapers,dispatchWorkspaceAction } from './workspace-actions'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import * as pdfjsLib from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import Thumb from './PaperThumbnail'
 import type { Paper } from './types'
 import { catLabel, statusMeta, withAlpha } from './LibraryPane'
 import PaperDetailPanel from './PaperDetailPanel'
 import OaRepairDialog from './OaRepairDialog'
 import * as Icon from './Icon'
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
 interface Props {
   papers: Paper[]
@@ -25,58 +24,6 @@ interface Props {
   onScopeChange?: (patch: Partial<{ view: 'all' | 'recent'; category: string | null; collectionId: number | null; tag: string | null }>) => void
   query?: string
   onQueryChange?: (value: string) => void
-}
-
-// 缩略图缓存（进程内）：paperId → dataURL
-const thumbCache = new Map<string,string>()
-const thumbnailQueue:Array<()=>Promise<void>>=[]
-let thumbnailRunning=0
-function queueThumbnail(job:()=>Promise<void>):void {
-  thumbnailQueue.push(job)
-  const next=():void=>{
-    while(thumbnailRunning<2&&thumbnailQueue.length){
-      thumbnailRunning++
-      void thumbnailQueue.shift()!().finally(()=>{thumbnailRunning--;next()})
-    }
-  }
-  next()
-}
-
-// 单张封面：懒加载（进入视口才渲染 PDF 第一页）
-function Thumb({paper}:{paper:Paper}):JSX.Element {
-  const key=paper.id+':'+paper.path+':'+(paper.file_mtime??'')
-  const [src,setSrc]=useState<string|null>(thumbCache.get(key)??null)
-  const ref=useRef<HTMLDivElement|null>(null)
-  useEffect(()=>{
-    setSrc(thumbCache.get(key)??null)
-    let cancelled=false,started=false
-    const start=():void=>{
-      if(started||thumbCache.has(key)) return
-      started=true
-      queueThumbnail(async()=>{
-        if(cancelled) return
-        let doc:pdfjsLib.PDFDocumentProxy|undefined
-        try {
-          const bytes=await window.api.readPdf(paper.path)
-          if(cancelled) return
-          const base=window.location.href.replace(/[^/]*$/,'')
-          doc=await pdfjsLib.getDocument({data:new Uint8Array(bytes),standardFontDataUrl:base+'standard_fonts/',cMapUrl:base+'cmaps/',cMapPacked:true}).promise
-          const page=await doc.getPage(1),original=page.getViewport({scale:1}),vp=page.getViewport({scale:Math.min(1,420/original.width)})
-          const canvas=document.createElement('canvas');canvas.width=Math.floor(vp.width);canvas.height=Math.floor(vp.height)
-          await page.render({canvasContext:canvas.getContext('2d')!,viewport:vp} as any).promise
-          const url=canvas.toDataURL('image/jpeg',0.68)
-          if(thumbCache.size>=120) thumbCache.delete(thumbCache.keys().next().value!)
-          thumbCache.set(key,url)
-          if(!cancelled) setSrc(url)
-        } catch { /* A missing PDF keeps a stable placeholder. */ }
-        finally {if(doc) void doc.destroy()}
-      })
-    }
-    const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))start()},{rootMargin:'180px'})
-    if(ref.current)observer.observe(ref.current)
-    return ()=>{cancelled=true;observer.disconnect()}
-  },[key,paper.path])
-  return <div className="card-thumb" ref={ref}>{src?<img src={src} alt="" loading="lazy"/>:<div className="thumb-ph"><Icon.Pdf size={22}/></div>}</div>
 }
 
 // AI 小结区块：有缓存直接展示，否则一键生成
@@ -160,7 +107,7 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
   const [zoteroRepairMsg,setZoteroRepairMsg]=useState('')
   const [sort,setSort]=useState('recent')
   const [limit,setLimit]=useState(60)
-  const [display,setDisplay]=useState(()=>localStorage.getItem('cspaper.library-display')||'cards')
+  const [display,setDisplay]=useState(()=>localStorage.getItem('cspaper.library-display')||'list')
   const arranged=useMemo(()=>{
     const needle=activeQuery.trim().toLocaleLowerCase(),recentCut=Date.now()-30*24*3600*1000
     return papers
@@ -193,6 +140,9 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
   }
 
   // 单击选中 → 右侧详情栏；双击 / 「打开阅读」进入阅读器
+  const dlg=useDialog()
+  const [batch,setBatch]=useState<number[]>([])
+  const checked=useMemo(()=>{const present=new Set(papers.map(p=>p.id));return batch.filter(id=>present.has(id))},[batch,papers])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const selected = papers.find((p) => p.id === selectedId) ?? null
   const sourceOptions: Array<[typeof sourceFilter,string]> = [['all','全部来源'],['pdf','有原文'],['record','仅题录']]
@@ -211,10 +161,10 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
   }
 
   return (
-    <div className="libhome-outer">
-      <div className={`libhome library-${display}`}>
+    <DockLayout group="library-detail" className="libhome-outer" paired>
+      <div data-panel="list" data-label="文献列表" className={`libhome library-${display}`}>
         <div className="libhome-bar">
-          <div className="library-heading"><small>阅读、整理，让想法有据可循</small><h1>{scope?.category?catLabel(scope.category):scope?.collectionId!=null?'集合':scope?.tag?`标签 · ${scope.tag}`:scope?.view==='recent'?'最近':'文献库'} <span>{arranged.length} 篇</span></h1></div>
+          <div className="library-heading"><h1>{scope?.category?catLabel(scope.category):scope?.collectionId!=null?'集合':scope?.tag?`标签 · ${scope.tag}`:scope?.view==='recent'?'最近':'文献库'} <span>{arranged.length} 篇</span></h1></div>
           <AddLiteratureMenu onPdf={onAddPapers} onOnline={onOpenOnline} onRecords={onOpenRecords} onZotero={onOpenZotero}/>
         </div>
                 {(filterOpen||moreOpen)&&<div className="library-pop-mask" onClick={()=>{setFilterOpen(false);setMoreOpen(false)}}/>}
@@ -222,7 +172,7 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
           <label className="library-search"><Icon.Search size={15}/><input aria-label="筛选文献库" placeholder="搜索标题、作者、标签…" value={activeQuery} onChange={e=>{setQueryAny(e.target.value);setLimit(60)}}/></label>
           {/* 范围标签：来自左栏的分类 / 集合 / 标签 / 最近，可一键清除 */}
           {(scope?.category||scope?.collectionId!=null||scope?.tag||scope?.view==='recent')&&<button className="library-scope-chip" title="清除范围筛选" onClick={()=>onScopeChange?.({view:'all',category:null,collectionId:null,tag:null})}><Icon.X size={11}/>{scope?.view==='recent'?'最近':scope?.category?catLabel(scope.category):scope?.collectionId!=null?'集合':`标签 · ${scope?.tag}`}</button>}
-          <span style={{flex:1}}/>
+          <span className="library-controls-spacer" aria-hidden="true" />
           <select aria-label="文献排序" value={sort} onChange={e=>{setSort(e.target.value);setLimit(60)}}><option value="recent">最近添加</option><option value="year">发表年份</option><option value="title">标题顺序</option></select>
           <div className="library-display" aria-label="文献显示方式">
             <button className={display==='cards'?'on':''} aria-label="封面视图" aria-pressed={display==='cards'} onClick={()=>{setDisplay('cards');localStorage.setItem('cspaper.library-display','cards')}}><Icon.Library size={15}/></button>
@@ -263,12 +213,14 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
             <div className="tip">已有文献库文件夹？<button className="libhome-link" onClick={() => void pickLibrary()}>选择文献库文件夹</button></div>
           </div>
         )}
+        {!!checked.length && <div className="library-selection"><strong>已选 {checked.length} 篇</strong><button className="btn ghost" onClick={()=>dispatchWorkspaceAction({kind:'work-draft',paperIds:checked})}>交给 Work</button><button className="btn ghost" onClick={()=>void compareSelectedPapers(checked).catch(e=>dlg.toast(String(e),'error'))}>建对比表</button><button className="btn ghost" onClick={()=>setBatch([])}>清除选择</button></div>}
         {groups.map(([month, list]) => (
           <div key={month}>
             <div className="libhome-month">
               {month}
               <span className="libhome-month-n">{list.length} 篇</span>
             </div>
+            {display==='list'&&<div className="library-row-head"><span/><span>标题</span><span>作者</span><span>年份</span><span>原文</span><span>阅读状态</span></div>}
             <div className="libhome-grid">
               {list.map((p) => (
                 <div
@@ -284,6 +236,13 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
                   }}
                   title="单击查看详情，双击进入阅读；拖到左侧分类可移动"
                 >
+                  {display==='list' ? <>
+                    <input type="checkbox" aria-label={'选择 '+p.title} checked={checked.includes(p.id)} onClick={e=>e.stopPropagation()} onChange={e=>setBatch(ids=>e.target.checked?[...new Set([...ids,p.id])]:ids.filter(id=>id!==p.id))}/>
+                    <button className="pcard-title" title={p.title} onClick={()=>setSelectedId(p.id)}>{p.title}</button>
+                    <span className="library-row-author" title={p.authors}>{p.authors||'—'}</span><span>{p.year||'—'}</span>
+                    <button className={'library-source '+(p.source_kind==='record'?'source-badge record':'')} onClick={e=>{e.stopPropagation();p.source_kind==='record'?setSelectedId(p.id):onOpen(p)}}>{p.source_kind==='record'?'仅题录':'PDF'}</button>
+                    <span className="library-reading-state">{statusMeta(p.status).label}</span>
+                  </> : <>
                   <StatusBadge status={p.status} />
                   {p.source_kind==='record'&&<span className="source-badge record" title="Zotero 题录条目：尚未导入 PDF 全文">题录 · 无原文</span>}
                   <Thumb paper={p} />
@@ -323,6 +282,7 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
                     </div>
                   )}
                 </div>
+                  </>}
               </div>
             ))}
           </div>
@@ -331,7 +291,7 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
         {arranged.length>limit&&<div className="library-load-more"><span>已显示 {Math.min(limit,arranged.length)} / {arranged.length} 篇</span><button className="btn ghost" onClick={()=>setLimit(n=>n+60)}>显示更多文献</button></div>}
       </div>
       {selected && (
-        <PaperDetailPanel onOpenOaRepair={(id)=>{setOaRepairIds([id]);setOaRepairOpen(true)}}
+        <div data-panel="detail" data-label="文献详情" className="dock-paper-detail"><PaperDetailPanel key={selected.id} onOpenOaRepair={(id)=>{setOaRepairIds([id]);setOaRepairOpen(true)}}
           paper={selected}
           onClose={() => setSelectedId(null)}
           onOpen={(p) => {
@@ -340,9 +300,9 @@ export default function LibraryHome({ papers, activeId, onOpen, onAddPapers, onO
           }}
           onSummarized={refresh}
           onChanged={onPapersChanged}
-        />
+        /></div>
       )}
-    </div>
+    </DockLayout>
   )
 }
 

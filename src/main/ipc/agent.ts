@@ -10,6 +10,7 @@ import { attachTaskToConversation, mirrorLegacyEvent } from '../chat/legacy-agen
 import { buildContextSnapshot } from '../chat/context'
 import type { PlanStepRecord } from '../chat/planning'
 import { snapshotModelBinding } from '../model-config'
+import { listRecoveryItems,recoverNote,recoveryBackupDir } from '../operations/journal'
 import { getDb, getSettings } from '../db'
 import { getChatServices } from './chat'
 import { ResearchCalendar } from '../research-calendar'
@@ -173,6 +174,13 @@ export function registerAgentIpc(ctx: IpcCtx): void {
   ipcMain.handle('projects:save',(_e,input:unknown,id?:number)=>projects.saveProject(workspaceId(),input as import('../../shared/projects').ProjectInput,id))
   ipcMain.handle('projects:remove',(_e,id:number)=>projects.removeProject(workspaceId(),id))
   ipcMain.handle('tasks:list',(_e,projectId?:number)=>projects.listTasks(workspaceId(),projectId))
+  ipcMain.handle('projects:papers-add',(_e,id:number,ids:number[])=>projects.addPapers(workspaceId(),id,ids))
+  ipcMain.handle('projects:papers',(_e,id:number)=>projects.listPapers(workspaceId(),id))
+  ipcMain.handle('projects:artifacts',(_e,id:number)=>projects.listArtifacts(workspaceId(),id))
+  ipcMain.handle('work:recoveries',()=>listRecoveryItems(getDb(),workspaceId()))
+  ipcMain.handle('work:recover-note',(_e,id:string)=>recoverNote(getDb(),workspaceId(),id))
+  ipcMain.handle('work:show-backup',(_e,id:string)=>shell.openPath(recoveryBackupDir(getDb(),workspaceId(),id)))
+  ipcMain.handle('work:runs',()=>projects.listRuns(workspaceId()))
   ipcMain.handle('tasks:save',(_e,input:unknown,id?:number)=>projects.saveTask(workspaceId(),input as import('../../shared/projects').TaskInput,id))
   ipcMain.handle('tasks:remove',(_e,id:number)=>projects.removeTask(workspaceId(),id))
 }

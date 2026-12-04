@@ -85,8 +85,10 @@ export default function RefViewer({ paper, page, snippet, probe, documentVersion
   const [doc, setDoc] = useState<any>(null)
   const docRef = useRef<any>(null)
   const [err, setErr] = useState('')
-  const currentVersion=`${paper.file_mtime??0}:${paper.file_size??0}`
-  const versionChanged=!!documentVersion&&documentVersion.split(':')[0]!==String(paper.file_mtime??0)
+  const [evidenceRead,setEvidenceRead] = useState<{currentVersion:string;versionChanged:boolean;fromArchive:boolean}|null>(null)
+  const currentVersion=evidenceRead?.currentVersion??`${Math.round(paper.file_mtime??0)}:${paper.file_size??0}`
+  const versionChanged=evidenceRead?.versionChanged??(!!documentVersion && (Math.round(Number(documentVersion.split(':')[0]))!==Math.round(paper.file_mtime??0) ||
+    (/^\d+:\d+$/.test(documentVersion) && Number(documentVersion.split(':')[1])!==paper.file_size)))
   const [numPages, setNumPages] = useState(0)
   const [dims, setDims] = useState<Array<{ w: number; h: number }>>([])
   const [scale, setScale] = useState(1)
@@ -100,12 +102,16 @@ export default function RefViewer({ paper, page, snippet, probe, documentVersion
   useEffect(() => {
     let cancelled = false
     setDoc(null)
+    setEvidenceRead(null)
     setErr('')
     setCur(page)
     manualZoom.current = false
     void (async () => {
       try {
-        const buf = await window.api.readPdf(paper.path)
+        const evidence = documentVersion ? await window.api.readEvidencePdf(paper.id,documentVersion) : null
+        const buf = evidence?.bytes ?? await window.api.readPdf(paper.path)
+        if (cancelled) return
+        if (evidence) setEvidenceRead({currentVersion:evidence.currentVersion,versionChanged:evidence.versionChanged,fromArchive:evidence.fromArchive})
         const assetBase = window.location.href.replace(/[^/]*$/, '')
         const d = await pdfjsLib.getDocument({
           data: new Uint8Array(buf),
@@ -140,7 +146,7 @@ const metas: Array<{ w: number; h: number }> = []
       void docRef.current?.destroy().catch(() => {})
       docRef.current = null
     }
-  }, [paper.id])
+  }, [paper.id,documentVersion])
 
   // 面板宽度变化 → 未手动缩放时重新适配宽度（按被引页尺寸）
   const refScrollCb = useCallback((el: HTMLDivElement | null) => {
@@ -282,9 +288,11 @@ const metas: Array<{ w: number; h: number }> = []
 
   return (
     <div className="ref-viewer" style={{ width }}>
+      {err&&snippet&&<blockquote>{snippet}</blockquote>}
       <div className="ref-head">
         <span className="ref-tag">引用</span>
         {versionChanged&&<span className="source-badge record small" title={`来源版本 ${documentVersion}；当前版本 ${currentVersion}。原文可能已变更，定位结果需人工复核。`}>版本变化</span>}
+        {versionChanged&&doc&&evidenceRead?.fromArchive&&<span className="source-badge">引文原版</span>}
         <span className="ellipsis ref-title" title={paper.title}>
           {paper.title}
         </span>
@@ -299,7 +307,7 @@ const metas: Array<{ w: number; h: number }> = []
                 paperId: paper.id,
                 page,
                 text: snippet ?? probe ?? paper.title,
-                documentVersion: `${paper.file_mtime ?? 0}:${paper.path}`,
+                documentVersion: documentVersion??currentVersion,
                 origin: 'pdf'
               }],
               prompt: `请围绕这段引用原文分析方法和证据：

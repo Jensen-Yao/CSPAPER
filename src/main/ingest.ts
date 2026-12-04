@@ -1,23 +1,21 @@
+import { normalizePath } from './paper-files'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getDb, getSettings } from './db'
 import { embed } from './embed'
 import { extractInWorker, type ExtractOptions } from './extract-pool'
 
-let running = false
+const runningRoots = new Set<string>()
+const currentRoot=():string=>normalizePath(getSettings().libraryPath)
 
-export function clearActiveLibraryIndex(db=getDb()):void {
-  db.exec(`
-    DELETE FROM chunks_fts WHERE paper_id IN (SELECT id FROM active_papers);
-    DELETE FROM chunks WHERE paper_id IN (SELECT id FROM active_papers);
-    DELETE FROM papers_fts WHERE rowid IN (SELECT id FROM active_papers);
-    UPDATE papers SET indexed=0,pvec=NULL WHERE id IN (SELECT id FROM active_papers);
-  `)
+export function clearActiveLibraryIndex(db=getDb(),root=currentRoot()):void {
+  db.transaction(()=>{
+    // Keep the old chunks available until the replacement is committed.
+    db.prepare('UPDATE papers SET indexed=0 WHERE library_root=? AND deleted_at IS NULL').run(root)
+  })()
 }
 
-export function isIndexRunning(): boolean {
-  return running
-}
+export function isIndexRunning():boolean { return runningRoots.has(currentRoot()) }
 
 // 分块算法版本：改动分块逻辑时递增，buildIndex 检测到旧版本索引会自动清空重建
 const CHUNK_VERSION = 2
@@ -25,11 +23,11 @@ const CHUNK_VERSION = 2
 // 库是否需要（重新）索引：有待索引论文、分块算法版本落后，或整篇级向量/标题索引缺失
 export function indexNeedsRebuild(): boolean {
   const db = getDb()
-  const pending = db.prepare('SELECT COUNT(*) AS n FROM active_papers WHERE indexed=0').get() as { n: number }
+  const pending = db.prepare("SELECT COUNT(*) AS n FROM active_papers WHERE indexed=0 AND source_kind='pdf'").get() as { n: number }
   if (pending.n > 0) return true
-  const v = db.prepare("SELECT value FROM meta WHERE key='chunk_v'").get() as { value: string } | undefined
+  const v = db.prepare("SELECT value FROM meta WHERE key=?").get('chunk_v:'+currentRoot()) as { value: string } | undefined
   if (!v || v.value !== String(CHUNK_VERSION)) return true
-  const noPvec = db.prepare('SELECT COUNT(*) AS n FROM active_papers WHERE pvec IS NULL').get() as { n: number }
+  const noPvec = db.prepare("SELECT COUNT(*) AS n FROM active_papers WHERE pvec IS NULL AND source_kind='pdf'").get() as { n: number }
   if (noPvec.n > 0) return true
   const noFts = db
     .prepare('SELECT COUNT(*) AS n FROM active_papers p LEFT JOIN papers_fts f ON f.rowid=p.id WHERE p.indexed=1 AND f.rowid IS NULL')
@@ -157,42 +155,43 @@ export async function extractPagesCached(pdfPath: string, options: ExtractOption
 }
 
 export async function buildIndex(send: (ev: string, payload: unknown) => void): Promise<void> {
-  if (running) return
-  running = true
+  const root=currentRoot()
+  if (runningRoots.has(root)) return
+  runningRoots.add(root)
   try {
     const db = getDb()
     const { dim } = await embed(['warmup'])
-    const prevDim = db.prepare("SELECT value FROM meta WHERE key='embed_dim'").get() as { value: string } | undefined
-    const prevV = db.prepare("SELECT value FROM meta WHERE key='chunk_v'").get() as { value: string } | undefined
+    const prevDim = db.prepare("SELECT value FROM meta WHERE key=?").get('embed_dim:'+root) as { value: string } | undefined
+    const prevV = db.prepare("SELECT value FROM meta WHERE key=?").get('chunk_v:'+root) as { value: string } | undefined
     if ((prevDim && parseInt(prevDim.value) !== dim) || prevV?.value !== String(CHUNK_VERSION)) {
       // 嵌入维度变化或分块算法升级：旧块不可比，清空全库重建（含整篇级向量/标题索引）
-      clearActiveLibraryIndex(db)
+      clearActiveLibraryIndex(db,root)
     }
-    db.prepare("INSERT INTO meta(key,value) VALUES('embed_dim',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(dim))
-    db.prepare("INSERT INTO meta(key,value) VALUES('chunk_v',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(CHUNK_VERSION))
+    db.prepare("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('embed_dim:'+root,String(dim))
+    db.prepare("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run('chunk_v:'+root,String(CHUNK_VERSION))
 
-    const todo = db.prepare('SELECT id, path, slug, title, authors, venue FROM active_papers WHERE indexed=0 AND deleted_at IS NULL ORDER BY id').all() as Array<{
+    const todo = db.prepare("SELECT id, path, slug, title, authors, venue, source_stamp FROM papers WHERE library_root=? AND source_kind='pdf' AND indexed=0 AND deleted_at IS NULL AND missing_at IS NULL ORDER BY id").all(root) as Array<{
       id: number
       path: string
       slug: string
       title: string
       authors: string
       venue: string
+      source_stamp:string|null
     }>
     const setPvec = db.prepare('UPDATE papers SET pvec=? WHERE id=?')
     const setFts = db.prepare('INSERT OR REPLACE INTO papers_fts(rowid,title,authors,venue,slug) VALUES(?,?,?,?,?)')
     const paperVec = async (
       p: { id: number; slug: string; title: string; authors: string; venue: string },
       firstPage: string
-    ): Promise<void> => {
+    ): Promise<Buffer> => {
       // 整篇级向量：标题/作者/出处 + 首页文本。查询匹配论文主题但没有任何单块强命中时，靠它把论文捞回来
       const meta =
         `Title: ${p.title}\nAuthors: ${p.authors}\nVenue: ${p.venue}\n\n` +
         firstPage.replace(/\s+/g, ' ').slice(0, 1400)
       const { vectors } = await embed([meta])
       const buf = Buffer.from(new Float32Array(vectors[0]).buffer)
-      setPvec.run(buf, p.id)
-      setFts.run(p.id, p.title, p.authors, p.venue, p.slug)
+      return buf
     }
     const total = todo.length
     send('index:progress', { done: 0, total, phase: 'indexing' })
@@ -202,6 +201,7 @@ export async function buildIndex(send: (ev: string, payload: unknown) => void): 
     const insFts = db.prepare('INSERT INTO chunks_fts(rowid,text,paper_id,page) VALUES(?,?,?,?)')
     const mark = db.prepare('UPDATE papers SET indexed=1, n_pages=? WHERE id=?')
 
+    const failures:string[]=[]
     for (let t = 0; t < todo.length; t++) {
       const { id, path, slug } = todo[t]
       try {
@@ -211,26 +211,29 @@ export async function buildIndex(send: (ev: string, payload: unknown) => void): 
           const parts = chunkText(pages[p])
           for (let o = 0; o < parts.length; o++) jobs.push({ page: p + 1, ord: o, text: parts[o] })
         }
-        for (let i = 0; i < jobs.length; i += 16) {
-          const batch = jobs.slice(i, i + 16)
-          const { vectors } = await embed(batch.map((b) => b.text))
-          const tx = db.transaction(() => {
-            for (let j = 0; j < batch.length; j++) {
-              const v = vectors[j]
-              const buf = Buffer.from(new Float32Array(v).buffer)
-              const r = insChunk.run(id, batch[j].page, batch[j].ord, batch[j].text, buf)
-              insFts.run(Number(r.lastInsertRowid), batch[j].text, id, batch[j].page)
-            }
+        if (!jobs.length) throw new Error('没有可索引正文，可能需要 OCR')
+        const buffers:Buffer[]=[]
+        for (let i=0; i<jobs.length; i+=16) {
+          const batch=jobs.slice(i,i+16)
+          const {vectors}=await embed(batch.map(part=>part.text))
+          if(vectors.length!==batch.length || vectors.some(v=>v.length!==dim))throw new Error('嵌入响应不完整')
+          for(const vector of vectors)buffers.push(Buffer.from(new Float32Array(vector).buffer))
+        }
+        const p=todo[t], vector=await paperVec(p,pages[0])
+        db.transaction(()=>{
+          if(!db.prepare('SELECT 1 FROM papers WHERE id=? AND path=? AND source_stamp IS ? AND deleted_at IS NULL AND missing_at IS NULL').get(id,path,p.source_stamp))throw new Error('文档版本已变更，请重试索引')
+          db.prepare('DELETE FROM chunks_fts WHERE paper_id=?').run(id)
+          db.prepare('DELETE FROM chunks WHERE paper_id=?').run(id)
+          jobs.forEach((part,index)=>{
+            const row=insChunk.run(id,part.page,part.ord,part.text,buffers[index])
+            insFts.run(Number(row.lastInsertRowid),part.text,id,part.page)
           })
-          tx()
-        }
-        mark.run(pages.length, id)
-        try {
-          await paperVec(todo[t], pages[0] ?? '')
-        } catch (e) {
-          console.error(`[index] ${slug} 整篇向量失败:`, e)
-        }
+          setFts.run(id,p.title,p.authors,p.venue,p.slug)
+          setPvec.run(vector,id)
+          mark.run(pages.length,id)
+        })()
       } catch (err) {
+        failures.push(slug)
         console.error(`[index] ${slug} 失败:`, err)
       }
       send('index:progress', { done: t + 1, total, phase: 'indexing', current: slug })
@@ -239,33 +242,22 @@ export async function buildIndex(send: (ev: string, payload: unknown) => void): 
     const left = db
       .prepare(
         `SELECT id, path, slug, title, authors, venue FROM papers p
-         WHERE (pvec IS NULL OR p.id NOT IN (SELECT rowid FROM papers_fts)) AND p.deleted_at IS NULL AND p.id IN (SELECT id FROM active_papers) ORDER BY id`
+         WHERE (pvec IS NULL OR p.id NOT IN (SELECT rowid FROM papers_fts)) AND p.deleted_at IS NULL AND p.library_root=? AND p.source_kind='pdf' AND p.indexed=1 AND p.missing_at IS NULL ORDER BY id`
       )
-      .all() as Array<{ id: number; path: string; slug: string; title: string; authors: string; venue: string }>
+      .all(root) as Array<{ id: number; path: string; slug: string; title: string; authors: string; venue: string }>
     for (let t = 0; t < left.length; t++) {
       const p = left[t]
       try {
         const first = await extractPages(p.path, 1)
-        await paperVec(p, first[0] ?? '')
-      } catch (err) {
-        console.error(`[index] ${p.slug} 整篇索引失败:`, err)
-        // 失败也要写占位，否则每次启动 indexNeedsRebuild 都为真、无限重试；pvec 留空向量同样无害
-        try {
-          setFts.run(p.id, p.title, p.authors, p.venue, p.slug)
-        } catch {
-          /* 忽略 */
-        }
-        try {
-          setPvec.run(Buffer.alloc(0), p.id)
-        } catch {
-          /* 忽略 */
-        }
-      }
+        const vec=await paperVec(p,first[0] ?? '')
+        db.transaction(()=>{setFts.run(p.id,p.title,p.authors,p.venue,p.slug);setPvec.run(vec,p.id)})()
+      } catch { failures.push(p.slug) }
       send('index:progress', { done: t + 1, total: left.length, phase: 'meta', current: p.slug })
     }
-    send('index:progress', { done: total, total, phase: 'done' })
+    send('index:progress', { done: total-failures.length, total, phase: failures.length?'partial':'done' })
+    if(failures.length)send('index:error',failures.length+' 篇文献未完成索引，可在文献库重试：'+failures.slice(0,5).join('、'))
   } finally {
-    running = false
+    runningRoots.delete(root)
   }
 }
 
@@ -285,14 +277,13 @@ export interface RetrievedChunk {
 // 整篇级（每篇最优块余弦 + 标题/作者 BM25）保证"这篇论文相关"就一定出现在来源里——
 // 否则一篇强相关论文可能因为没有单块挤进前列而永远检索不到
 const hybridCache: { rows: Array<{ id: number; paper_id: number; page: number; vec: Buffer }> | null; maxId: number } = { rows: null, maxId: -1 }
-export async function hybridSearch(query: string, scopePaperId?: number, topK = 12, category?: string, signal?: AbortSignal): Promise<RetrievedChunk[]> {
+export async function hybridSearch(query: string, scopePaperId?: number, topK = 12, category?: string, signal?: AbortSignal, workspaceId?:string): Promise<RetrievedChunk[]> {
   signal?.throwIfAborted()
   const db = getDb()
-  let papers = db.prepare('SELECT id, slug, title FROM active_papers').all() as Array<{ id: number; slug: string; title: string }>
-  if (category) {
-    const allowed = new Set(db.prepare('SELECT id FROM active_papers WHERE category=? AND deleted_at IS NULL').all(category).map((r: any) => r.id))
-    papers = papers.filter((p) => allowed.has(p.id))
-  }
+  const root=workspaceId ? (db.prepare('SELECT normalized_root FROM workspaces WHERE id=?').pluck().get(workspaceId) as string|undefined) : currentRoot()
+  if(!root)return []
+  const paperScope='library_root=? AND deleted_at IS NULL AND missing_at IS NULL'
+  const papers=db.prepare('SELECT id,slug,title FROM papers WHERE '+paperScope+(category?' AND category=?':'')).all(...(category?[root,category]:[root])) as Array<{id:number;slug:string;title:string}>
   const paperById = new Map(papers.map((p) => [p.id, p]))
 
   const rrf = new Map<number, number>()
@@ -305,19 +296,13 @@ export async function hybridSearch(query: string, scopePaperId?: number, topK = 
   // 进程内向量缓存：每次检索全量拉 vec BLOB + 同步点积会阻塞主进程数百 ms；
   // 缓存按 (最大 chunk id, 维度) 失效——新块写入（id 递增）或换 embed 供应商（维度变）自动重载
   const maxId = (db.prepare('SELECT MAX(id) m FROM chunks').get() as { m: number | null }).m ?? 0
-  const catScope: Record<number, true> = {}
-  if (category) {
-    for (const r of db.prepare('SELECT id FROM active_papers WHERE category=? AND deleted_at IS NULL').all(category) as Array<{ id: number }>) catScope[r.id] = true
-  }
   if (!hybridCache.rows || hybridCache.maxId !== maxId || (hybridCache.rows[0] && hybridCache.rows[0].vec.byteLength / 4 !== qv.length)) {
     hybridCache.rows = db
       .prepare(`SELECT c.id, c.paper_id, c.page, c.vec FROM chunks c`)
       .all() as Array<{ id: number; paper_id: number; page: number; vec: Buffer }>
     hybridCache.maxId = maxId
   }
-  const rows = category
-    ? hybridCache.rows.filter((r) => r.paper_id in catScope)
-    : hybridCache.rows
+  const rows=hybridCache.rows.filter(r=>paperById.has(r.paper_id) && r.vec.byteLength===qv.length*4)
   const scored: Array<{ id: number; s: number }> = []
   // 每篇论文的最强块：整篇级相关度 = max(块余弦)（在全部块上统计，不受 top-60 截断影响）
   const bestByPaper = new Map<number, { chunkId: number; max: number }>()
@@ -344,7 +329,7 @@ export async function hybridSearch(query: string, scopePaperId?: number, topK = 
       const c = db.prepare('SELECT paper_id, category FROM chunks JOIN papers ON papers.id=chunks.paper_id WHERE chunks.id=?').get(rowid) as
         | { paper_id: number; category: string }
         | undefined
-      if (!c) return false
+      if (!c || !paperById.has(c.paper_id)) return false
       if (scopePaperId && c.paper_id !== scopePaperId) return false
       if (category && c.category !== category) return false
       return true
@@ -424,8 +409,8 @@ ${n.text}`
     /* 短查询/无命中忽略 */
   }
   const pvecs = new Map<number, Float32Array>()
-  for (const r of db.prepare('SELECT id, pvec FROM active_papers').all() as Array<{ id: number; pvec: Buffer | null }>) {
-    if (r.pvec && r.pvec.byteLength > 0 && paperById.has(r.id)) {
+  for (const r of db.prepare('SELECT id,pvec FROM papers WHERE '+paperScope).all(root) as Array<{ id: number; pvec: Buffer | null }>) {
+    if (r.pvec && r.pvec.byteLength === qv.length*4 && paperById.has(r.id)) {
       pvecs.set(r.id, new Float32Array(r.pvec.buffer, r.pvec.byteOffset, r.pvec.byteLength / 4))
     }
   }

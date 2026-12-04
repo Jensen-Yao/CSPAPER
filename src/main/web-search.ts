@@ -1,11 +1,12 @@
 // 联网检索（v0.23）：通用搜索（必应 / DuckDuckGo 结果页）+ 学术源（Semantic Scholar、arXiv、PubMed、Crossref、OpenAlex），
 // 按 DOI 与规范化 URL 去重，失败的单源不影响其他来源。
 import * as cheerio from 'cheerio'
-import { fetchText, netFetch, webEnabled, NetworkError } from './net'
+import { fetchAcademicEndpoint, fetchText, netFetch, webEnabled } from './net'
 import { searchAll } from './translators'
 import { getSettings } from './db'
 
 import type { WebHit, WebHitSource, WebSearchResult } from '../shared/web'
+import { ACADEMIC_SOURCES, type AcademicHit, type AcademicSearchResult, type AcademicSource } from '../shared/web'
 export type { WebHit, WebHitSource, WebSearchResult } from '../shared/web'
 export interface WebSearchOptions { limit?:number;academic?:boolean;signal?:AbortSignal;general?:boolean }
 
@@ -67,14 +68,14 @@ async function searchDuckDuckGo(query:string,limit:number,signal?:AbortSignal):P
 }
 
 async function searchSemanticScholar(query:string,limit:number,signal?:AbortSignal):Promise<WebHit[]> {
-  const {text}=await fetchText(`https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(query)}&limit=${Math.min(limit,10)}&fields=title,year,authors,venue,externalIds,abstract,openAccessPdf,citationCount`,{signal,timeoutMs:15_000})
+  const text=await fetchAcademicEndpoint('semanticScholar',{query,limit:String(Math.min(limit,10)),fields:'title,year,authors,venue,externalIds,abstract,openAccessPdf,citationCount'},{signal})
   const json=JSON.parse(text) as {data?:Array<{title?:string;year?:number;authors?:Array<{name?:string}>;venue?:string;externalIds?:{DOI?:string;ArXiv?:string};abstract?:string;openAccessPdf?:{url?:string};citationCount?:number;paperId?:string}>}
   return (json.data??[]).map(item=>({title:item.title??'',url:item.externalIds?.DOI?`https://doi.org/${item.externalIds.DOI}`:item.externalIds?.ArXiv?`https://arxiv.org/abs/${item.externalIds.ArXiv}`:`https://www.semanticscholar.org/paper/${item.paperId??''}`,snippet:(item.abstract??'').replace(/\s+/g,' ').slice(0,400),source:'semantic_scholar',doi:item.externalIds?.DOI,year:item.year,authors:(item.authors??[]).map(author=>author.name??'').filter(Boolean).join(', '),pdfUrl:item.openAccessPdf?.url,citations:item.citationCount}))
 }
 
 async function searchArxiv(query:string,limit:number,signal?:AbortSignal):Promise<WebHit[]> {
-  const term=query.trim().split(/\s+/).slice(0,8).map(token=>`all:${token}`).join('+AND+')
-  const {text}=await fetchText(`https://export.arxiv.org/api/query?search_query=${term}&max_results=${Math.min(limit,10)}&sortBy=relevance`,{signal,timeoutMs:20_000})
+  const term=query.trim().split(/\s+/).slice(0,8).map(token=>'all:'+token).join(' AND ')
+  const text=await fetchAcademicEndpoint('arxiv',{search_query:term,max_results:String(Math.min(limit,10)),sortBy:'relevance'},{signal,timeoutMs:20000})
   const $=cheerio.load(text,{xmlMode:true}),hits:WebHit[]=[]
   $('entry').each((_i,el)=>{
     const title=$(el).find('title').first().text().replace(/\s+/g,' ').trim(),id=$(el).find('id').first().text().trim()
@@ -87,12 +88,11 @@ async function searchArxiv(query:string,limit:number,signal?:AbortSignal):Promis
 }
 
 async function searchPubMed(query:string,limit:number,signal?:AbortSignal):Promise<WebHit[]> {
-  const base='https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
-  const search=await fetchText(`${base}esearch.fcgi?db=pubmed&term=${encodeURIComponent(query)}&retmax=${Math.min(limit,10)}&retmode=json`,{signal,timeoutMs:15_000})
-  const ids=(JSON.parse(search.text) as {esearchresult?:{idlist?:string[]}}).esearchresult?.idlist??[]
+  const search=await fetchAcademicEndpoint('pubmedSearch',{db:'pubmed',term:query,retmax:String(Math.min(limit,10)),retmode:'json'},{signal})
+  const ids=((JSON.parse(search) as {esearchresult?:{idlist?:string[]}}).esearchresult?.idlist??[]).filter(id=>/^\d+$/.test(id))
   if(!ids.length)return []
-  const summary=await fetchText(`${base}esummary.fcgi?db=pubmed&id=${ids.join(',')}&retmode=json`,{signal,timeoutMs:15_000})
-  const json=JSON.parse(summary.text) as {result?:{uids?:string[]}&Record<string,unknown>}
+  const summary=await fetchAcademicEndpoint('pubmedSummary',{db:'pubmed',id:ids.join(','),retmode:'json'},{signal})
+  const json=JSON.parse(summary) as {result?:{uids?:string[]}&Record<string,unknown>}
   return (json.result?.uids??[]).flatMap(uid=>{
     const item=json.result?.[uid] as {title?:string;authors?:Array<{name?:string}>;pubdate?:string;source?:string;articleids?:Array<{idtype?:string;value?:string}>;elocationid?:string}|undefined
     if(!item?.title)return []
@@ -130,7 +130,7 @@ async function searchProviderApi(query:string,limit:number,signal?:AbortSignal):
 }
 
 async function settle<T>(source:string,run:()=>Promise<T>,errors:WebSearchResult['errors']):Promise<T|undefined> {
-  try { return await run() } catch(error) { errors.push({source,message:error instanceof NetworkError?error.message:String(error).slice(0,160)});return undefined }
+  try { return await run() } catch(error) { errors.push({source,message:(error instanceof Error ? error.message : String(error)).slice(0,160)});return undefined }
 }
 
 /** Unified web search. `general` adds Bing / DuckDuckGo results; academic sources are always consulted when the query looks scholarly or `academic` is true. */
@@ -169,4 +169,122 @@ export async function webSearch(query:string,options:WebSearchOptions={}):Promis
   }
   const sources=[...new Set(hits.map(hit=>hit.source))]
   return {hits:hits.slice(0,limit),sources,errors}
+}
+
+type AcademicRow = WebHit & { venue?: string }
+
+function doiQuery(query: string): string | undefined {
+  return /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?10\.\d{4,9}\/\S+$/i.test(query) ? normalizeDoi(query) : undefined
+}
+
+async function searchCrossrefDirect(query: string, limit: number): Promise<AcademicRow[]> {
+  interface Entry {
+    DOI?: string
+    URL?: string
+    title?: string[]
+    author?: Array<{ name?: string; given?: string; family?: string }>
+    issued?: { 'date-parts'?: number[][] }
+    'container-title'?: string[]
+    abstract?: string
+    'is-referenced-by-count'?: number
+  }
+  const requestedDoi = doiQuery(query)
+  const text = await fetchAcademicEndpoint('crossref', {
+    ...(requestedDoi ? { filter: 'doi:' + requestedDoi } : { query }),
+    rows: requestedDoi ? '1' : String(limit),
+    select: 'DOI,URL,title,author,issued,container-title,abstract,is-referenced-by-count'
+  })
+  const entries = (JSON.parse(text) as { message?: { items?: Entry[] } }).message?.items ?? []
+  return entries.flatMap(item => {
+    const title = item.title?.[0]?.replace(/<[^>]+>/g, '').trim()
+    const doi = normalizeDoi(item.DOI)
+    const url = item.URL || (doi ? 'https://doi.org/' + doi : '')
+    if (!title || !url) return []
+    const authors = item.author?.map(author => author.name ?? [author.given, author.family].filter(Boolean).join(' ')).filter(Boolean).join(', ')
+    return [{ title, doi, url, source: 'crossref', year: item.issued?.['date-parts']?.[0]?.[0], venue: item['container-title']?.[0], authors,
+      citations: item['is-referenced-by-count'], snippet: (item.abstract ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1500) }]
+  })
+}
+
+async function searchOpenAlexDirect(query: string, limit: number): Promise<AcademicRow[]> {
+  interface Entry {
+    display_name?: string
+    id?: string
+    doi?: string
+    publication_year?: number
+    authorships?: Array<{ author?: { display_name?: string } }>
+    primary_location?: { source?: { display_name?: string } }
+    open_access?: { oa_url?: string }
+    cited_by_count?: number
+  }
+  const requestedDoi = doiQuery(query)
+  const text = await fetchAcademicEndpoint('openalex', {
+    ...(requestedDoi ? { filter: 'doi:' + requestedDoi } : { search: query }),
+    per_page: requestedDoi ? '1' : String(limit),
+    select: 'id,doi,display_name,publication_year,authorships,primary_location,open_access,cited_by_count'
+  })
+  return ((JSON.parse(text) as { results?: Entry[] }).results ?? []).flatMap(item => {
+    const title = item.display_name?.trim(), url = item.id
+    if (!title || !url) return []
+    return [{ title, doi: normalizeDoi(item.doi), url, source: 'openalex', year: item.publication_year,
+      authors: item.authorships?.map(value => value.author?.display_name).filter(Boolean).join(', '),
+      venue: item.primary_location?.source?.display_name, citations: item.cited_by_count, snippet: '' }]
+  })
+}
+
+function titleFingerprint(hit: AcademicRow): string {
+  const title = hit.title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const author = hit.authors?.split(/[;,，；]/)[0]?.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  return title.length >= 15 && author && hit.year ? title + ':' + hit.year + ':' + author : ''
+}
+
+export function mergeAcademicHits(groups: Array<{ provider: AcademicSource; rows: AcademicRow[] }>): AcademicHit[] {
+  const sorted: AcademicHit[] = []
+  const dois = new Map<string, AcademicHit>()
+  const urls = new Map<string, AcademicHit>()
+  const fingerprints = new Map<string, AcademicHit>()
+  const depth = Math.max(0, ...groups.map(group => group.rows.length))
+  for (let rank = 0; rank < depth; rank++) {
+    for (const { provider, rows } of groups) {
+      const hit = rows[rank]
+      if (!hit?.title) continue
+      const doi = normalizeDoi(hit.doi)
+      const url = normalizeUrl(hit.url)
+      const fingerprint = titleFingerprint(hit)
+      const fallback = fingerprint ? fingerprints.get(fingerprint) : undefined
+      const previous = (doi ? dois.get(doi) : undefined) ?? (url ? urls.get(url) : undefined) ??
+        (fallback && (!doi || !fallback.doi || fallback.doi === doi) ? fallback : undefined)
+      const merged = previous ?? { ...hit, url, doi, id: doi ?? (url || provider + ':' + rank), providers: [provider] }
+      if (!previous) sorted.push(merged)
+      else {
+        if (!merged.providers.includes(provider)) merged.providers.push(provider)
+        merged.doi ??= doi
+        merged.venue ||= hit.venue
+        merged.authors ||= hit.authors
+        merged.year ||= hit.year
+        merged.pdfUrl ||= hit.pdfUrl
+        if (hit.snippet.length > merged.snippet.length) merged.snippet = hit.snippet
+      }
+      if (doi) dois.set(doi, merged)
+      if (url) urls.set(url, merged)
+      if (fingerprint && !fingerprints.has(fingerprint)) fingerprints.set(fingerprint, merged)
+    }
+  }
+  return sorted
+}
+
+export async function academicSearch(query: string, providers: AcademicSource[]): Promise<AcademicSearchResult> {
+  const term = query.trim().slice(0, 500)
+  const errors: AcademicSearchResult['errors'] = []
+  if (!term || !webEnabled()) return { hits: [], errors: [{ source: 'policy', message: term ? '联网已在设置中关闭' : '请输入检索词' }] }
+  const adapters = {
+    crossref: searchCrossrefDirect,
+    openalex: searchOpenAlexDirect,
+    semantic_scholar: searchSemanticScholar,
+    arxiv: searchArxiv,
+    pubmed: searchPubMed
+  }
+  const active = ACADEMIC_SOURCES.filter(provider => providers.includes(provider))
+  const groups = await Promise.all(active.map(async provider => ({ provider, rows: await settle(provider, () => adapters[provider](term, 12), errors) ?? [] })))
+  return { hits: mergeAcademicHits(groups), errors }
 }

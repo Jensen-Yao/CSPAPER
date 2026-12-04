@@ -5,6 +5,8 @@ import './styles.css'
 import App from './App'
 import './workspace.css'
 import './research-os.css'
+import './typography.css'
+import './research-desk.css'
 import { DialogProvider } from './Dialog'
 import ErrorBoundary from './ErrorBoundary'
 

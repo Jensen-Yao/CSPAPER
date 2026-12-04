@@ -2,12 +2,12 @@
 import { chromium } from 'playwright-core'
 import http from 'node:http'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createSamplePack } from './make-mobile-fixture.mjs'
 
 const MOBILE_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'mobile')
-const OUT = path.resolve(MOBILE_DIR, '..', 'ui-audit', 'mobile-visual')
-fs.mkdirSync(OUT, { recursive: true })
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'cspaper-mobile-visual-'))
 const PACK = createSamplePack()
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.cspack': 'application/octet-stream' }
 const server = http.createServer((req, res) => {
@@ -29,7 +29,7 @@ const AUDIT = () => {
   if (document.documentElement.scrollWidth > vw + 1) out.push({ kind: 'hscroll', msg: `页面横向溢出 scrollWidth=${document.documentElement.scrollWidth} > ${vw}` })
   for (const el of document.body.querySelectorAll('*')) {
     if (!visible(el)) continue
-    if (el.closest('.tl') || el.closest('#hlbar') || el.closest('.fab') || el.closest('.toast')) continue
+    if (el.closest('.tl') || el.closest('#hlbar') || el.closest('.toast') || el.closest('#statusChips') !== null && el.id!=='statusChips') continue
     const r = el.getBoundingClientRect()
     const inSheet = !!el.closest('.sheet')
     const inHlbar = !!el.closest('#hlbar')
@@ -78,37 +78,40 @@ const viewports = [[420, 860], [360, 740]]
 for (const [w, h] of viewports) {
   for (const scheme of ['light', 'dark']) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme })
+    await ctx.addInitScript(mode=>localStorage.setItem('cspaper.mobile.appearance',mode),scheme)
     const page = await ctx.newPage()
     await page.goto('http://127.0.0.1:8124/?pack=__fixture.cspack')
     await page.waitForTimeout(3500)
     await audit(page, `library ${w}x${h} ${scheme}`)
     await page.screenshot({ path: path.join(OUT, `library-${w}-${scheme}.png`) })
-    if (w === 420) {
+    {
       // 筛选 + 排序
       await page.locator('#statusChips .chip').nth(1).click(); await page.waitForTimeout(200)
       await audit(page, `library-filter ${scheme}`)
       // 打开论文
       await page.locator('.paper').first().click()
-      await page.waitForSelector('#pages canvas', { timeout: 30000 }); await page.waitForTimeout(1500)
+      await page.waitForSelector('#pages canvas[data-rendered="true"]', { timeout: 30000 })
       await audit(page, `reader ${scheme}`)
-      await page.screenshot({ path: path.join(OUT, `reader-${scheme}.png`) })
+      await page.screenshot({ path: path.join(OUT, `reader-${w}-${scheme}.png`) })
       // 各弹层
-      for (const [btn, name] of [['tocBtn', 'toc'], ['thumbsBtn', 'thumbs'], ['searchBtn', 'search'], ['notesBtn', 'notes'], ['hlListBtn', 'highlights'], ['focusBtn', 'focus'], ['aiBtn', 'ai']]) {
-        await page.evaluate(id => document.getElementById(id).click(), btn); await page.waitForTimeout(500)
+      for (const [label, name, inTools] of [['目录', 'toc'], ['缩略图', 'thumbs', true], ['搜索', 'search'], ['笔记', 'notes'], ['标注', 'highlights', true], ['专注', 'focus', true], ['AI 精读', 'ai', true]]) {
+        if (inTools) await page.getByRole('button',{name:'工具',exact:true}).click()
+        const scope=inTools?page.getByRole('dialog'):page.locator('#reader')
+        await scope.getByRole('button',{name:label,exact:true}).click(); await page.getByRole('dialog').waitFor()
         const sh = await page.evaluate(() => { const s = document.querySelector('.sheet'); if (!s) return null; const r = s.getBoundingClientRect(); return { top: Math.round(r.top), h: Math.round(r.height), vh: innerHeight, scrollH: s.scrollHeight, clientH: s.clientHeight } })
         if (!sh) add('high', `sheet ${name}`, '弹层未打开')
         else if (sh.top < 0) add('high', `sheet ${name}`, `弹层超出顶部 top=${sh.top}`)
         if (sh && sh.scrollH > sh.clientH + 2 && name !== 'toc') { /* 可滚动，可接受 */ }
         await audit(page, `sheet ${name} ${scheme}`)
-        await page.screenshot({ path: path.join(OUT, `sheet-${name}-${scheme}.png`) })
-        await page.evaluate(() => document.querySelectorAll('.sheet').forEach(s => s.remove()))
+        await page.screenshot({ path: path.join(OUT, `sheet-${name}-${w}-${scheme}.png`) })
+        await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click()
       }
       // 设置弹层
-      await page.evaluate(() => document.getElementById('backBtn').click()); await page.waitForTimeout(300)
-      await page.evaluate(() => document.getElementById('settingsBtn').click()); await page.waitForTimeout(300)
+      await page.getByRole('button',{name:'返回文献库'}).click()
+      await page.getByRole('button',{name:'设置',exact:true}).click()
       await audit(page, `sheet settings ${scheme}`)
-      await page.screenshot({ path: path.join(OUT, `sheet-settings-${scheme}.png`) })
-      await page.evaluate(() => document.querySelectorAll('.sheet').forEach(s => s.remove()))
+      await page.screenshot({ path: path.join(OUT, `sheet-settings-${w}-${scheme}.png`) })
+      await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click()
     }
     await ctx.close()
   }
@@ -119,3 +122,5 @@ console.log(JSON.stringify({ total: findings.length, high: high.length, low: low
 for (const f of high) console.log(`[HIGH] ${f.scope}: ${f.msg}`)
 for (const f of low.slice(0, 40)) console.log(`[low ] ${f.scope}: ${f.msg}`)
 fs.writeFileSync(path.join(OUT, 'findings.json'), JSON.stringify(findings, null, 2))
+console.log('SCREENSHOTS='+OUT)
+if(high.length)process.exitCode=1

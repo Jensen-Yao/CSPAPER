@@ -71,13 +71,6 @@ export function deepReadingPrompt(title:string,text:string):SimplePromptMessage[
   ]
 }
 
-export function comparisonPrompt(title:string,dimensions:string[]):SimplePromptMessage[] {
-  return [
-    { role:'system',content:`你是严谨的文献分析助手。下面是论文《${title}》的正文（按页标记）。\n针对给定的每个分析维度，从论文中提取要点：\n1）每个维度 2-5 条要点，具体、可对比（含方法名/数值/结论），不要空话；\n2）每条要点标注出处页码（该页内容真实支持这条要点）；\n3）论文未覆盖的维度输出空数组；\n4）只输出 JSON，不要任何其他文字，格式：\n{"维度名":[{"t":"要点","p":页码数字},...]}\n维度列表：${JSON.stringify(dimensions)}` },
-    { role:'user',content:'【正文】' }
-  ]
-}
-
 export function synthesisPrompt():SimplePromptMessage[] {
   return [
     { role:'system',content:'你是学术研究助手。以下是多篇相关文献的结构化精读要点（研究问题/方法/数据/指标/结果/创新/局限）。请撰写一篇 1000-1500 字的中文综述，包括：1）共同的研究主题与脉络；2）各文献的方法与核心结论对比（分点，标注文献编号如 [1]，引用关键数字）；3）研究空白与未来方向。结构清晰，使用 markdown 小标题。只输出综述正文。' },

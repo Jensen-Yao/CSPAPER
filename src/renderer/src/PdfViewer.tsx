@@ -1,4 +1,5 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { dispatchWorkspaceAction } from './workspace-actions'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Tab } from './App'
@@ -30,6 +31,7 @@ export interface ViewerHandle {
 interface Props {
   tabs: Tab[]
   activeId: number | null
+  onMoveTab?:(source:number,target:number)=>void
   onActivate: (id: number) => void
   onCloseTab: (id: number) => void
   pendingJump: { slug: string; page: number; snippet?: string; probe?: string } | null
@@ -41,7 +43,7 @@ interface Props {
   suppressNavi?: boolean
   // 工具栏「全文翻译」按钮：打开侧栏全文对照
   onOpenFulltext?: () => void
-  onSelect: (text: string, x: number, y: number) => void
+  onSelect: (text: string, x: number, y: number, page:number) => void
   onDeleteHighlight: (id: number) => void
   onEditHighlight: (id: number, patch: { color?: string; comment?: string }) => void
   // 面板常驻但 chat 模式下隐藏：隐藏时全局缩放快捷键不生效（让位给引用面板）
@@ -66,7 +68,7 @@ interface FindHit {
 }
 
 const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
-  { tabs, activeId, onActivate, onCloseTab, pendingJump, onJumped, onPageContext, onPageChange, onOpenFulltext, onSelect, onDeleteHighlight, onEditHighlight, visible, initialPage, findSignal, suppressNavi },
+  { tabs, activeId, onMoveTab, onActivate, onCloseTab, pendingJump, onJumped, onPageContext, onPageChange, onOpenFulltext, onSelect, onDeleteHighlight, onEditHighlight, visible, initialPage, findSignal, suppressNavi },
   ref
 ): JSX.Element {
   const dlg = useDialog()
@@ -81,6 +83,7 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
   const curPageRef = useRef(1)
   const [hls, setHls] = useState<Highlight[]>([])
   const docRef = useRef<any>(null)
+  const initialRestore = useRef<{ doc: pdfjsLib.PDFDocumentProxy; page: number } | null>(null)
   const [zoom, setZoom] = useState(1)
   const [baseScale, setBaseScale] = useState(1)
   const [curPage, setCurPage] = useState(1)
@@ -159,6 +162,7 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
   }, [visible])
 
   useEffect(() => {
+    initialRestore.current = null
     setDoc(null)
     setPageDims([])
     setNumPages(0)
@@ -212,33 +216,11 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
         baseVwRef.current = metas[0]?.w ?? 612
         const w = scrollRef.current?.clientWidth ?? 800
         setBaseScale(Math.max(0.5, Math.min(2.2, (w - 56) / baseVwRef.current)))
+        const restored = reportedPageRef.current.get(active.paper.id) ?? initialPage ?? active.paper.last_page ?? 1
+        initialRestore.current = { doc: d, page: Math.max(1, Math.min(d.numPages, Math.floor(restored))) }
         docPaperIdRef.current = active.paper.id
         setDoc(d)
         setNumPages(d.numPages)
-        setCurPage(1)
-        scrollRef.current?.scrollTo({ top: 0 })
-        curPageRef.current = 1
-        // 恢复上次阅读位置（W2）：会话内最新阅读页 > initialPage（协调者传 paper.last_page）
-        // > 库内 last_page。仅本次文档加载生效一次；引用跳转（pendingJump）优先。
-        // initialPage 每次渲染可能都是新引用，故意不加入依赖（本 effect 只按 paper.id 重跑）。
-        const restored = reportedPageRef.current.get(active.paper.id) ?? initialPage ?? active.paper.last_page ?? 1
-        const restorePage = Math.max(1, Math.min(d.numPages, Math.floor(restored)))
-        if (!pendingJump && restorePage > 1) {
-          window.setTimeout(() => {
-            if (cancelled) return
-            // 等 PageView 提交后再按页高锚定滚动（只滚 .viewer-scroll 自身）
-            const el = pageRefs.current.get(restorePage)
-            const sc = scrollRef.current
-            if (el && sc) {
-              const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop
-              sc.scrollTo({ top: Math.max(0, top - 30), behavior: 'auto' })
-            }
-            setCurPage(restorePage)
-            curPageRef.current = restorePage
-            onPageContext(textCache.current[restorePage] ?? '')
-            onPageChange?.(restorePage)
-          }, 320)
-        }
         // 文档目录（书签）
         void buildOutline(d).then((o) => {
           if (!cancelled) setOutline(o)
@@ -254,9 +236,27 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
     }
   }, [active?.paper.id])
 
+  // PageView refs and page dimensions are available after the layout commit.
+  // A citation has its own jump and takes priority over the saved reading page.
+  useLayoutEffect(() => {
+    const restore = initialRestore.current
+    const scroll = scrollRef.current
+    if (!visible || !restore || restore.doc !== doc || !scroll?.clientHeight) return
+    const page = pendingJump && pendingJump.slug === active?.paper.slug ? 1 : restore.page
+    const element = pageRefs.current.get(page)
+    if (!element) return
+    const offset = element.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop
+    initialRestore.current = null
+    scroll.scrollTo({ top: page === 1 ? 0 : Math.max(0, offset - 30), behavior: 'instant' })
+    curPageRef.current = page
+    setCurPage(page)
+    onPageContext(textCache.current[page] ?? '')
+    onPageChange?.(page)
+  }, [doc, visible, active?.paper.slug, pendingJump, onPageContext, onPageChange])
+
   // 阅读进度上报（W2）：页码变化时节流 2s 调 paperLastPage（2s 窗口内只保留最新页码）
   useEffect(() => {
-    if (!active || !doc || curPage < 1 || docPaperIdRef.current !== active.paper.id) return
+    if (!active || !doc || curPage < 1 || docPaperIdRef.current !== active.paper.id || initialRestore.current?.doc === doc) return
     const id = active.paper.id
     reportedPageRef.current.set(id, curPage)
     lastPagePendingRef.current = { id, page: curPage }
@@ -269,6 +269,9 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
 
   // 切换 activeId 或卸载时都先补发旧文档的待写页码；新文档加载完成前不会产生新 pending。
   useEffect(() => flushLastPage, [activeId, flushLastPage])
+
+  // Leaving the reader for the research hub must expose the latest page immediately.
+  useEffect(() => { if (!visible) flushLastPage() }, [visible, flushLastPage])
 
   // 阅读时长心跳（W2）：文档打开且阅读器在前台（活跃 tab + read 模式）时每 30s 计 30s
   useEffect(() => {
@@ -700,7 +703,8 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
       const range = sel.getRangeAt(0)
       const rect = range.getBoundingClientRect()
       if (rect.width === 0 && rect.height === 0) return
-      onSelect(text, rect.left + rect.width / 2 - 90, rect.bottom + 6)
+      const page = [...pageRefs.current].find(([,el])=>el.contains(range.startContainer))?.[0]
+      if (page) onSelect(text, rect.left + rect.width / 2 - 90, rect.bottom + 6,page)
     },
     [onSelect]
   )
@@ -721,16 +725,29 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
 
   return (
     <div className="pdf-pane">
-      <div className="tabbar">
+      <div className="tabbar" role="tablist" aria-label="已打开的论文">
         {tabs.map((t) => (
           <div
             key={t.paper.id}
             className={`tab ${t.paper.id === activeId ? 'active' : ''}`}
+            role="tab" aria-selected={t.paper.id===activeId} tabIndex={t.paper.id===activeId?0:-1}
+            draggable={!!onMoveTab}
+            onDragStart={e=>{e.stopPropagation();e.dataTransfer.setData('application/x-cspaper-tab',String(t.paper.id));e.dataTransfer.effectAllowed='move'}}
+            onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-cspaper-tab')){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move'}}}
+            onDrop={e=>{if(!e.dataTransfer.types.includes('application/x-cspaper-tab'))return;e.preventDefault();e.stopPropagation();onMoveTab?.(Number(e.dataTransfer.getData('application/x-cspaper-tab')),t.paper.id)}}
+            onKeyDown={e=>{
+              if(e.target===e.currentTarget&&e.key==='Delete'){e.preventDefault();onCloseTab(t.paper.id);return}
+              const delta=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0
+              if(!delta||e.target!==e.currentTarget)return
+              e.preventDefault()
+              const next=tabs[tabs.findIndex(x=>x.paper.id===t.paper.id)+delta]
+              if(next){if(e.shiftKey)onMoveTab?.(t.paper.id,next.paper.id);else{onActivate(next.paper.id);(e.currentTarget.parentElement?.querySelectorAll('[role="tab"]')[tabs.indexOf(next)] as HTMLElement)?.focus()}}
+            }}
             onClick={() => onActivate(t.paper.id)}
-            title={t.paper.title}
+            title={t.paper.title+' · 拖动或按 Shift + ←/→ 调整顺序'}
           >
             <span className="tab-title">{t.paper.title}</span>
-            <span
+            <button type="button" tabIndex={t.paper.id===activeId?0:-1} aria-label={'关闭标签 '+t.paper.title}
               className="x"
               title="关闭"
               onClick={(e) => {
@@ -739,7 +756,7 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
               }}
             >
               ✕
-            </span>
+            </button>
           </div>
         ))}
       </div>
@@ -779,6 +796,7 @@ const PdfViewer = forwardRef<ViewerHandle, Props>(function PdfViewer(
           <button onClick={() => setZoom(1)} title="适应宽度">{Math.round(scale * 100)}%</button>
           <button onClick={() => setZoom((z) => Math.min(3, z + 0.15))}>+</button>
         </div>
+        <button className="ft-btn" title="查看本篇的引用与被引" disabled={!activeId} onClick={() => activeId && dispatchWorkspaceAction({kind:'graph',paperId:activeId})}>引文图谱</button>
         <button className="ft-btn" title="全文翻译：当前页逐段中英对照（免 Key 可用）" onClick={() => onOpenFulltext?.()}>
           译 全文翻译
         </button>
@@ -1090,6 +1108,7 @@ function PageView({ doc, num, scale, dim, hls, onDeleteHl, onEditHl, onAddSticky
   return (
     <div
       className="page-wrap"
+      data-page-number={num}
       ref={(el) => { registerRef(el); (wrapRef as any).current = el }}
       onDoubleClick={(e) => {
         if (!onAddSticky || dim == null) return

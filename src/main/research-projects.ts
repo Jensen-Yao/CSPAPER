@@ -8,6 +8,40 @@ interface CountRow {todo:number;doing:number;done:number}
 export class ResearchProjects {
   constructor(private readonly db:Database.Database){}
 
+  private requireProject(workspaceId:string, id:number):void {
+    if (!this.db.prepare('SELECT 1 FROM research_projects WHERE workspace_id=? AND id=?').get(workspaceId,id)) throw new Error('项目不属于当前工作区')
+  }
+
+  addPapers(workspaceId:string, projectId:number, paperIds:number[]):void {
+    this.requireProject(workspaceId, projectId)
+    const paper = this.db.prepare('SELECT 1 FROM papers p JOIN workspaces w ON w.normalized_root=p.library_root WHERE w.id=? AND p.id=? AND p.deleted_at IS NULL')
+    const attach = this.db.prepare('INSERT OR IGNORE INTO research_project_papers(project_id,paper_id) VALUES(?,?)')
+    this.db.transaction(() => {
+      for (const id of new Set(paperIds)) {
+        if (!Number.isSafeInteger(id) || !paper.get(workspaceId,id)) throw new Error('所选文献不属于当前工作区')
+        attach.run(projectId,id)
+      }
+    })()
+  }
+
+  listPapers(workspaceId:string, projectId:number):number[] {
+    this.requireProject(workspaceId,projectId)
+    return this.db.prepare('SELECT l.paper_id FROM research_project_papers l JOIN papers p ON p.id=l.paper_id JOIN workspaces w ON w.normalized_root=p.library_root WHERE l.project_id=? AND w.id=? AND p.deleted_at IS NULL ORDER BY l.paper_id').pluck().all(projectId,workspaceId) as number[]
+  }
+
+  listArtifacts(workspaceId:string, projectId:number):import('../shared/tools').ArtifactRef[] {
+    this.requireProject(workspaceId,projectId)
+    return this.db.prepare(`SELECT DISTINCT a.id,a.kind,a.title,a.entity_id AS entityId,a.uri FROM research_tasks t
+      JOIN chat_runs r ON r.conversation_id=t.conversation_id JOIN chat_artifacts a ON a.run_id=r.id
+      WHERE t.workspace_id=? AND t.project_id=? ORDER BY a.created_at DESC`).all(workspaceId,projectId) as import('../shared/tools').ArtifactRef[]
+  }
+
+  listRuns(workspaceId:string):Array<{id:string;title:string;status:string}> {
+    return this.db.prepare(`SELECT c.id,c.title,r.status FROM conversations c JOIN chat_runs r ON r.id=(
+      SELECT id FROM chat_runs WHERE conversation_id=c.id ORDER BY created_at DESC,rowid DESC LIMIT 1)
+      WHERE c.workspace_id=? AND c.entry='work' AND c.mode='act' AND c.archived_at IS NULL ORDER BY c.updated_at DESC`).all(workspaceId) as Array<{id:string;title:string;status:string}>
+  }
+
   listProjects(workspaceId:string):ResearchProject[] {
     const rows=this.db.prepare('SELECT * FROM research_projects WHERE workspace_id=? ORDER BY updated_at DESC,id DESC').all(workspaceId) as ProjectRow[]
     const count=this.db.prepare("SELECT SUM(CASE WHEN status='todo' THEN 1 ELSE 0 END) todo,SUM(CASE WHEN status='doing' THEN 1 ELSE 0 END) doing,SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) done FROM research_tasks WHERE project_id=?")
@@ -44,7 +78,7 @@ export class ResearchProjects {
   saveTask(workspaceId:string,input:TaskInput,id?:number):ResearchTask {
     const data=taskInputSchema.parse(input)
     if(!this.db.prepare('SELECT 1 FROM research_projects WHERE id=? AND workspace_id=?').get(data.projectId,workspaceId))throw new Error('任务所属项目不存在或不属于当前工作区')
-    if(data.paperId&&!this.db.prepare('SELECT 1 FROM papers WHERE id=?').get(data.paperId))throw new Error('关联文献不存在')
+    if(data.paperId&&!this.db.prepare('SELECT 1 FROM papers p JOIN workspaces w ON w.normalized_root=p.library_root WHERE p.id=? AND w.id=? AND p.deleted_at IS NULL').get(data.paperId,workspaceId))throw new Error('关联文献不存在')
     if(data.conversationId&&!this.db.prepare('SELECT 1 FROM conversations WHERE id=? AND workspace_id=?').get(data.conversationId,workspaceId))throw new Error('关联会话不属于当前工作区')
     const now=new Date().toISOString(),completedAt=data.status==='done'?now:null
     if(id!==undefined) {

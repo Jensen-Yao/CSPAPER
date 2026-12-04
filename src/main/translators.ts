@@ -547,14 +547,13 @@ export async function importTranslated(
     }
     // 侧车文件 + DB 元数据列（详情面板/引文引擎优先用完整 CSL）
     try {
-      const s = getSettings()
-      const row = getDb().prepare('SELECT id, path FROM papers WHERE slug=?').get(slug) as { id: number; path: string } | undefined
+      const row = getDb().prepare('SELECT id, path FROM active_papers WHERE slug=?').get(slug) as { id: number; path: string } | undefined
       if (row) {
         const dir = path.dirname(row.path)
         fs.writeFileSync(path.join(dir, `${slug}.csl.json`), JSON.stringify(csl, null, 2))
         const origin = payload.origin ? `\n> 来源：${payload.origin}\n` : ''
         getDb()
-          .prepare('UPDATE papers SET csl=?, doi=COALESCE(NULLIF(?,""), doi), abstract=?, item_type=? WHERE id=?')
+          .prepare("UPDATE papers SET csl=?, doi=COALESCE(NULLIF(?,''), doi), abstract=?, item_type=? WHERE id=?")
           .run(JSON.stringify(csl), doi ?? '', typeof csl.abstract === 'string' ? csl.abstract.slice(0, 4000) : null, String(csl.type ?? ''), row.id)
         // 来源说明追加进 md（扫描不会覆盖正文区）
         if (origin) {

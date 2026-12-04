@@ -1,0 +1,154 @@
+.star-chart {
+  --star-bg: #f5f9ff;
+  --star-grid: #a6bedc6b;
+  --star-node: #295a99;
+  --star-node-bright: #1856b0;
+  --star-wash: #d9eaff;
+  --star-edge: #829fc9;
+  --star-edge-active: #1a5aa9;
+  --star-label-bg: #f8fbfff2;
+  --star-label: #234263;
+  --star-muted: #486b90;
+  position: relative;
+  min-width: 0;
+  min-height: 350px;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(circle at 30% 42%, color-mix(in srgb, var(--star-edge) 40%, transparent) 1px, transparent 1.9px) 47px 29px / 131px 113px,
+    radial-gradient(circle at 60% 22%, color-mix(in srgb, var(--star-edge) 42%, transparent) 1px, transparent 2px) 0 0 / 103px 137px,
+    radial-gradient(circle, var(--star-grid) 1px, transparent 1.2px) 0 0 / 28px 28px,
+    radial-gradient(ellipse at 52% 42%, var(--star-wash), var(--star-bg) 70%);
+  cursor: grab;
+  touch-action: none;
+}
+html[data-theme='dark'] .star-chart {
+  --star-bg: #142237;
+  --star-grid: #74a5e14b;
+  --star-node: #83bbf8;
+  --star-node-bright: #a7d1ff;
+  --star-wash: #243b57;
+  --star-edge: #6c8bad;
+  --star-edge-active: #a5d2ff;
+  --star-label-bg: #182942ef;
+  --star-label: #def0ff;
+  --star-muted: #aec9e8;
+}
+.star-chart:active { cursor: grabbing; }
+.star-layer, .star-routes { position: absolute; inset: 0; width: 100%; height: 100%; }
+.star-layer { transform-origin: 0 0; }
+.star-routes { pointer-events: none; }
+.star-point {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  max-width: min(164px, 20%);
+  padding: 0;
+  transform: translate(-50%, calc(-.5 * var(--star-size)));
+  border: 0;
+  background: transparent;
+  color: var(--star-label);
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+}
+.star-chart .star-point[aria-pressed=true] { background: transparent; }
+.star-point.is-center { max-width: min(260px, 27%); }
+.star-dot {
+  display: block;
+  width: var(--star-size);
+  height: var(--star-size);
+  border: 2px solid var(--star-label-bg);
+  border-radius: 50%;
+  background: var(--star-node);
+  box-shadow: 0 0 0 1px var(--star-node), 0 0 12px color-mix(in srgb, var(--star-node) 45%, transparent);
+}
+.star-point-text {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--star-label-bg);
+  line-height: 1.2;
+}
+.star-point-text strong, .star-point-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.star-point-text strong { font-size: 11px; font-weight: 650; }
+.star-point-text small { color: var(--star-muted); font-size: 10px; }
+.star-point.is-center .star-point-text { padding: 6px 10px; border: 1px solid var(--star-edge); }
+.star-point.is-center strong { font-size: 13px; }
+.star-point:hover, .star-point:focus-visible, .star-point[aria-pressed=true] { z-index: 2; }
+.star-point:hover .star-dot, .star-point:focus-visible .star-dot, .star-point[aria-pressed=true] .star-dot {
+  background: var(--star-node-bright);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--star-node-bright) 25%, transparent);
+}
+.star-point[aria-pressed=true] .star-point-text { outline: 1px solid var(--star-node-bright); }
+.star-controls {
+  position: absolute;
+  z-index: 3;
+  inset: auto 10px 10px auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border-lit);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  cursor: default;
+}
+.star-controls button {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.star-controls button:hover:not(:disabled) { background: var(--accent-soft); }
+.star-controls button:disabled { opacity: .45; cursor: default; }
+.star-controls output { min-width: 37px; color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
+.cg-workspace { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, .75fr); align-items: start; gap: 14px; }
+.cg-workspace .cg-results { display: flex; flex-direction: column; gap: 10px; }
+.cg-workspace .cg-list, .cg-workspace .cg-detail { width: 100%; }
+.cg-workspace .cg-list { max-height: 225px; overflow: auto; overscroll-behavior: contain; padding-inline-end: 3px; }
+.cg-map-wrap { display: grid; min-width: 0; gap: 7px; }
+.cg-map-wrap .star-chart { min-height: clamp(292px, 38vh, 410px); }
+.cg-map-key { margin: 0; color: var(--text-dim); font-size: 11px; line-height: 1.5; }
+.cg-map-wrap .cg-jump-evidence { justify-self: start; }
+.cg-selection { display: grid; gap: 4px; margin: 0; }
+.cg-selection strong { font-size: 13px; line-height: 1.4; }
+.cg-results:focus { outline: none; }
+.topic-explorer { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(220px, .8fr); gap: 14px; flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 18px; align-items: start; }
+.topic-explorer .star-chart { min-height: clamp(350px, 48vh, 560px); }
+.topic-list { display: grid; min-width: 0; gap: 7px; }
+.topic-list h3, .topic-detail h3 { margin: 0; font-size: 13px; }
+.topic-list button, .topic-detail .kv-panel-row {
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+}
+.topic-list button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
+.topic-list button span { display: block; overflow-wrap: anywhere; }
+.topic-list button small { display: block; margin-top: 3px; color: var(--text-dim); }
+.topic-detail { display: grid; gap: 8px; margin-top: 5px; padding: 11px; border: 1px solid var(--border); border-radius: var(--radius); }
+.topic-detail .kv-panel-list { gap: 4px; }
+@media (max-width: 990px) {
+  .cg-workspace, .topic-explorer { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 760px) { .cg-map-wrap .star-chart { min-height: 292px; } }
+@media (prefers-reduced-motion: reduce) {
+  .star-chart *, .topic-explorer * { scroll-behavior: auto; transition: none; }
+}

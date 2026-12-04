@@ -22,6 +22,7 @@ export const PROVIDER_GROUPS: Array<{ title: string; items: ProviderPreset[] }> 
     items: [
       { id: 'zhipu', name: '智谱 GLM', base: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-5.2', 'glm-5.1', 'glm-5'], logo: '智', color: '#3b5bfd' },
       { id: 'deepseek', name: 'DeepSeek', base: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'], logo: 'DS', color: '#4d6bfe' },
+      { id:'deepseek-messages', name:'DeepSeek Flash · Anthropic Messages', base:'https://api.deepseek.com/anthropic', models:['deepseek-flash'], logo:'DS', color:'#4d6bfe' },
       { id: 'qwen', name: '通义千问', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen3.5-plus', 'qwen3.7-max', 'qwen-plus'], logo: '通', color: '#615ced' },
       { id: 'moonshot', name: 'Kimi 月之暗面', base: 'https://api.moonshot.cn/v1', models: ['kimi-k3', 'kimi-k2.5'], logo: 'K', color: '#0d0d12' },
       { id: 'siliconflow', name: '硅基流动', base: 'https://api.siliconflow.cn/v1', models: ['deepseek-ai/DeepSeek-V4-Pro', 'deepseek-ai/DeepSeek-V4.1-Flash'], logo: '硅', color: '#7c3aed' },

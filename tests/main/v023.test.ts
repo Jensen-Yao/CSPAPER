@@ -240,9 +240,16 @@ export async function testV023(test:Test,db:Database.Database,root:string,librar
     const { getDb }=await import('../../src/main/db')
     const { undoToolCall }=await import('../../src/main/tools/undo')
     const { summarizeTaskTitle }=await import('../../src/shared/title')
-    const repo=new ChatRepository(db),bus=new ChatEventBus(repo),workspace=repo.ensureWorkspace(path.join(root,'undo-library')),conversation=repo.createConversation({workspaceId:workspace.id,mode:'act',title:'待概括'})
+    const paper=getDb().prepare('SELECT id,library_root FROM active_papers LIMIT 1').get() as {id:number;library_root:string}
+    const {getMyNotesText,saveMyNotesText}=await import('../../src/main/insight')
+    const original=getMyNotesText(paper.id)
+    const repo=new ChatRepository(db),bus=new ChatEventBus(repo),workspace=repo.ensureWorkspace(paper.library_root),conversation=repo.createConversation({workspaceId:workspace.id,mode:'act',title:'待概括'})
     const registry=new ToolRegistry()
-    registry.register({definition:{name:'test.write',version:1,title:'write',description:'write',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:true},schema:z.object({value:z.string()}),execute:async(ctx,args)=>({status:'success',summary:'wrote '+args.value,data:{value:args.value},sources:[],artifacts:[],changes:[{entity:'note',entityId:String((getDb().prepare('SELECT id FROM active_papers LIMIT 1').get() as {id:number}).id),action:'update',before:'old text',after:args.value,reversible:true}],durationMs:0})})
+    registry.register({definition:{name:'test.write',version:1,title:'write',description:'write',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:true},schema:z.object({value:z.string()}),execute:async(_ctx,args)=>{
+      const before=getMyNotesText(paper.id)
+      saveMyNotesText(paper.id,args.value)
+      return {status:'success',summary:'wrote '+args.value,data:{value:args.value},sources:[],artifacts:[],changes:[{entity:'note',entityId:String(paper.id),action:'update',before,after:args.value,reversible:true}],durationMs:0}
+    }})
     let call=0
     const provider={async *stream(){call++;if(call===1)yield JSON.stringify({steps:[{id:'a',tool:'test.write',args:{value:'one'},purpose:'写一',risk:'reversible_write'},{id:'b',tool:'test.write',args:{value:'two'},purpose:'写二',risk:'reversible_write'}]});else if(call===2)yield JSON.stringify({steps:[]});else yield '完成'}}
     const runtime=new ChatRuntime(repo,provider as any,bus,1,undefined,registry,'confirm')
@@ -257,7 +264,14 @@ export async function testV023(test:Test,db:Database.Database,root:string,librar
     const calls=repo.listToolCalls(turn.run.id)
     assert.equal(calls.length,2)
     assert.equal(calls.filter(item=>item.status==='awaiting_approval').length,0)
-    const undone=undoToolCall(repo,calls[0].tool_call_id,workspace.id)
+    assert.equal(getMyNotesText(paper.id),'two')
+    const firstWrite=calls.find(item=>JSON.parse(item.args_json).value==='one')!
+    const lastWrite=calls.find(item=>JSON.parse(item.args_json).value==='two')!
+    assert.deepEqual(undoToolCall(repo,firstWrite.tool_call_id,workspace.id).skipped,['note.update'])
+    assert.equal(getMyNotesText(paper.id),'two')
+    assert.equal(undoToolCall(repo,lastWrite.tool_call_id,workspace.id).undone.length,1)
+    const undone=undoToolCall(repo,firstWrite.tool_call_id,workspace.id)
+    assert.equal(getMyNotesText(paper.id),original)
     assert.deepEqual(undone,{undone:['note：已恢复笔记原文'],skipped:[]})
     assert.equal(summarizeTaskTitle('请帮我调研主题：韧性电网的最新进展，并写一篇综述。'),'调研主题')
     assert.equal(summarizeTaskTitle('整理文献库并生成日报'),'整理文献库并生成日报')

@@ -36,3 +36,10 @@ export interface SourceBinding {
   sourceId: string
   claimSpan?: { start: number; end: number }
 }
+
+export interface EvidencePdf {
+  bytes: Uint8Array
+  currentVersion: string
+  versionChanged: boolean
+  fromArchive: boolean
+}

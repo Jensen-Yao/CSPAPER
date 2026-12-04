@@ -15,6 +15,7 @@ export const modelBindingSnapshotSchema = z.object({
   maxOutputTokens: z.number().int().positive().optional(),
   reasoning: z.string().min(1).default('default'),
   temperature: z.number().min(0).max(2).optional()
+  ,apiFormat:z.enum(['openai-chat','anthropic-messages']).optional()
   ,apiBase:z.string().url().optional()
   ,reasoningLevels:z.array(z.string()).optional()
   ,executionProtocol:z.enum(['text','json_plan','native_tools']).optional()

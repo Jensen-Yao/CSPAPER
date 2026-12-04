@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { app } from 'electron'
 import { Worker } from 'node:worker_threads'
 import { READING_STATUSES } from '../shared/paper'
+import { DEFAULT_THEME, type Theme } from '../shared/theme'
 import { collectLibrary, type LibraryInventory } from './library-inventory'
 import { applyLibraryInventory, applyLibraryInventoryAsync } from './library-store'
 import { backupBeforeLibraryMigration, runMigrations } from './migrations'
@@ -42,8 +43,6 @@ export interface Paper {
   tags?: string[]
 }
 
-export type Theme = 'system' | 'light' | 'dark'
-
 // 多服务商配置（与渲染端 types.ts 的 ProviderProfile 保持一致）
 export type { ModelCaps, ProviderProfile } from '../shared/settings-models'
 import type { ProviderProfile } from '../shared/settings-models'
@@ -51,6 +50,7 @@ import { normalizeModelSettings } from './model-config'
 
 export interface Settings {
   libraryPath: string
+  apiFormat?:import('../shared/settings-models').ApiFormat
   apiBase: string
   apiKey: string
   model: string
@@ -102,15 +102,15 @@ export function defaultLibrary(): string {
 
 const DEFAULTS: Settings = {
   libraryPath: '', // 由 initDb 填充（依赖 app ready）
-  apiBase: 'https://open.bigmodel.cn/api/paas/v4',
+  apiBase: 'https://api.deepseek.com/anthropic',
   apiKey: '',
-  model: 'glm-4.5-air',
-  provider: 'zhipu',
+  model: 'deepseek-flash',
+  provider: 'deepseek-messages',
   embedProvider: 'local',
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaEmbedModel: 'bge-m3',
   translateTarget: '中文',
-  theme: 'system',
+  theme: DEFAULT_THEME,
   setupDone: false,
   models: [],
   thinkingLevel: 'default',
@@ -318,6 +318,8 @@ export function initDb(): void {
   }
   const activeRoot = normalizePath(getSettings().libraryPath || defaultLibrary())
   setMeta('active_library', activeRoot)
+  db.prepare('UPDATE standalone_notes SET library_root=? WHERE library_root IS NULL').run(activeRoot)
+  db.prepare('UPDATE agent_schedules SET library_root=? WHERE library_root IS NULL').run(activeRoot)
   db.prepare("UPDATE papers SET library_root=? WHERE library_root IS NULL OR library_root=''").run(activeRoot)
 }
 
@@ -339,8 +341,8 @@ export function saveSettings(patch: Partial<Settings>): Settings {
   if (next.apiKey === '' && cur.apiKey) next.apiKey = cur.apiKey
   if (next.zoteroApiKey === '' && cur.zoteroApiKey) next.zoteroApiKey = cur.zoteroApiKey
   if(patch.profiles===undefined&&['apiBase','apiKey','provider','models'].some(key=>Object.hasOwn(patch,key))) {
-    const profileId=cur.modelBindingId?.split(':')[0]
-    next.profiles=cur.profiles?.map(profile=>profile.id===profileId?{...profile,apiBase:patch.apiBase??profile.apiBase,apiKey:patch.apiKey===null?'':patch.apiKey?patch.apiKey:profile.apiKey,provider:patch.provider??profile.provider,models:patch.models??[...new Set([...profile.models,...(patch.model?[patch.model]:[])])]}:profile)
+    const profileId=(patch.modelBindingId??cur.modelBindingId)?.split(':')[0]
+    next.profiles=cur.profiles?.map(profile=>profile.id===profileId?{...profile,apiBase:patch.apiBase??profile.apiBase,apiFormat:patch.apiFormat??profile.apiFormat,apiKey:patch.apiKey===null?'':patch.apiKey?patch.apiKey:profile.apiKey,provider:patch.provider??profile.provider,models:patch.models??[...new Set([...profile.models,...(patch.model?[patch.model]:[])])]}:profile)
   }
   next=normalizeModelSettings(next)
   db.prepare("UPDATE meta SET value=? WHERE key='settings'").run(JSON.stringify(next))
@@ -369,12 +371,12 @@ function scanStamps(root: string): Record<string, string> {
 export function scanLibrary(libPath: string): import('./library-store').ScanResult {
   return applyLibraryInventory(db, collectLibrary(libPath, scanStamps(libPath)))
 }
-export interface ScanLibraryOptions { signal?:AbortSignal; onProgress?:(found:number,current:string)=>void }
+export interface ScanLibraryOptions { fresh?:boolean; signal?:AbortSignal; onProgress?:(found:number,current:string)=>void }
 const pendingScans=new Map<string,Promise<import('./library-store').ScanResult>>()
 let dbApplyChain:Promise<void>=Promise.resolve()
 export function scanLibraryAsync(libPath:string,options:ScanLibraryOptions={}):Promise<import('./library-store').ScanResult> {
   const root=normalizePath(libPath),pending=pendingScans.get(root)
-  if(pending) return pending
+  if(pending) return options.fresh ? pending.catch(()=>undefined).then(()=>scanLibraryAsync(libPath,{...options,fresh:false})) : pending
   options.signal?.throwIfAborted()
   const workerStarted=Date.now()
   const promise=new Promise<import('./library-store').ScanResult>((resolve,reject)=>{

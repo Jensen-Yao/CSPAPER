@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { CompareTable, ComparisonConfig, ComparisonSelection } from '../shared/comparison'
 
 const notifyCollectionsChanged=():void=>{window.dispatchEvent(new CustomEvent('cspaper:collections-changed'))}
 const api = {
@@ -10,6 +11,7 @@ const api = {
   listPapers: () => ipcRenderer.invoke('papers:list'),
   listCategories: () => ipcRenderer.invoke('categories:list'),
   setStatus: (id: number, status: string) => ipcRenderer.invoke('papers:status', id, status),
+  readEvidencePdf: (id:number,stamp:string)=>ipcRenderer.invoke('pdf:read-evidence',id,stamp),
   readPdf: (p: string) => ipcRenderer.invoke('pdf:read', p),
   indexStatus: () => ipcRenderer.invoke('index:status'),
   rebuildIndex: () => ipcRenderer.invoke('index:rebuild'),
@@ -17,13 +19,15 @@ const api = {
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   pickImport: () => ipcRenderer.invoke('papers:pick-import'),
   importPapers: (items: Array<{ path: string; category?: string }>) => ipcRenderer.invoke('papers:import', items),
-  loadSamples: () => ipcRenderer.invoke('library:load-samples'),
+  loadSamples: (slug?:string) => ipcRenderer.invoke('library:load-samples',slug),
   previewImport: (paths: string[]) => ipcRenderer.invoke('papers:preview-import', paths),
   // Zotero 文献库导入
   zoteroDetect: () => ipcRenderer.invoke('zotero:detect'),
   zoteroPickDir: () => ipcRenderer.invoke('zotero:pick-dir'),
   zoteroPreview: (dataDir?: string) => ipcRenderer.invoke('zotero:preview', dataDir),
-  zoteroImport: (items: Array<{ key: string; category?: string }>) => ipcRenderer.invoke('zotero:import', items),
+  zoteroImport: (items: Array<{ key: string; category?: string; scope?: string }>) => ipcRenderer.invoke('zotero:import', items),
+  zoteroOpenItem: (id:number) => ipcRenderer.invoke('zotero:open-item',id),
+  zoteroExportRis: (ids?: number[]) => ipcRenderer.invoke('zotero:export-ris', ids),
   zoteroRepairPreview: (dataDir?: string) => ipcRenderer.invoke('zotero:repair-preview', dataDir),
   zoteroRepairApply: (dataDir?: string, paperIds?: number[]) => ipcRenderer.invoke('zotero:repair-apply', dataDir, paperIds),
   onZoteroProgress: (cb: (p: { done: number; total: number; current: string }) => void) => {
@@ -59,7 +63,7 @@ const api = {
     return () => ipcRenderer.removeListener('records:file', h)
   },
   // 移动端数据互导
-  exportMobilePack: () => ipcRenderer.invoke('mobile:export-pack'),
+  exportMobilePack: (category?: string) => ipcRenderer.invoke('mobile:export-pack', category),
   mergeMobileNotes: () => ipcRenderer.invoke('mobile:merge-notes'),
   onMobileProgress: (cb: (p: { done: number; total: number; current: string }) => void) => {
     const h = (_e: unknown, p: { done: number; total: number; current: string }) => cb(p)
@@ -76,12 +80,21 @@ const api = {
   // AI 文献卡片小结 / AI 对比表格
   summarizePaper: (id: number) => ipcRenderer.invoke('papers:summarize', id),
   compareList: () => ipcRenderer.invoke('compare:list'),
-  compareCreate: (title?: string) => ipcRenderer.invoke('compare:create', title),
-  compareDelete: (id: number) => ipcRenderer.invoke('compare:delete', id),
-  compareSave: (id: number, data: unknown) => ipcRenderer.invoke('compare:save', id, data),
-  compareGenerate: (paperId: number, dimensions: string[]) => ipcRenderer.invoke('compare:generate', paperId, dimensions),
-  comparisonCreate: (paperIds: number[], dimensions?: string[]) => ipcRenderer.invoke('comparison:create', paperIds, dimensions),
-  comparisonUpdate: (id: number, paperIds: number[], dimensions: string[], generateIds?: number[]) => ipcRenderer.invoke('comparison:update', id, paperIds, dimensions, generateIds),
+  compareGet: (id: number) => ipcRenderer.invoke('compare:get', id),
+  compareCreate: (title?: string,paperIds?:number[]) => ipcRenderer.invoke('compare:create', title,paperIds),
+  compareClaim: (id: number) => ipcRenderer.invoke('compare:claim', id),
+  compareDelete: (id: number, revision: number) => ipcRenderer.invoke('compare:delete', id, revision),
+  compareConfigure: (id: number, revision: number, data: ComparisonConfig) => ipcRenderer.invoke('compare:configure', id, revision, data),
+  compareEditCell: (id: number, revision: number, paperId: number, columnId: string, input: { text?: string; locked: boolean }) =>
+    ipcRenderer.invoke('compare:edit-cell', id, revision, paperId, columnId, input),
+  compareGenerate: (id: number, selection: ComparisonSelection) => ipcRenderer.invoke('compare:generate', id, selection),
+  compareAnalyze: (id: number) => ipcRenderer.invoke('compare:analyze', id),
+  compareCancel: (id: number) => ipcRenderer.invoke('compare:cancel', id),
+  onCompareChanged: (handler: (table: CompareTable) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, table: CompareTable) => handler(table)
+    ipcRenderer.on('compare:changed', listener)
+    return () => ipcRenderer.removeListener('compare:changed', listener)
+  },
   compareExport: (id: number, format: 'md' | 'csv') => ipcRenderer.invoke('compare:export', id, format),
   paperDetail: (id: number) => ipcRenderer.invoke('papers:detail', id),
   paperExtractGet: (id: number) => ipcRenderer.invoke('papers:extract-get', id),
@@ -119,7 +132,7 @@ const api = {
   papersMerge: (keepId: number, dropIds: number[]) => ipcRenderer.invoke('papers:merge', keepId, dropIds),
   zoteroPushHighlights: (paperId: number) => ipcRenderer.invoke('zotero:push-highlights', paperId),
   enrichMeta: (limit?: number) => ipcRenderer.invoke('papers:enrich-meta', limit),
-  fetchModels: (apiBase: string, apiKey: string) => ipcRenderer.invoke('models:fetch', apiBase, apiKey),
+  fetchModels: (apiBase: string, apiKey: string,apiFormat?:import('../shared/settings-models').ApiFormat) => ipcRenderer.invoke('models:fetch', apiBase, apiKey,apiFormat),
   standaloneNotesList: () => ipcRenderer.invoke('notes:standalone-list'),
   standaloneNotesGet: (id: number) => ipcRenderer.invoke('notes:standalone-get', id),
   standaloneNotesSave: (id: number | null, title: string, body: string) => ipcRenderer.invoke('notes:standalone-save', id, title, body),
@@ -199,7 +212,7 @@ const api = {
     ipcRenderer.on('import:file', h)
     return () => ipcRenderer.removeListener('import:file', h)
   },
-  testLLM: (over?: { apiBase?: string; apiKey?: string; model?: string; provider?: string }) => ipcRenderer.invoke('llm:test', over),
+  testLLM: (over?: { apiFormat?:import('../shared/settings-models').ApiFormat; apiBase?: string; apiKey?: string; model?: string; provider?: string }) => ipcRenderer.invoke('llm:test', over),
   testEmbed: () => ipcRenderer.invoke('embed:test'),
 
   chat: {
@@ -295,6 +308,9 @@ const api = {
   translatorsTranslate: (url: string) => ipcRenderer.invoke('translators:translate', url),
   translatorsSearch: (q: string) => ipcRenderer.invoke('translators:search', q),
   webSearch: (input: { query: string; limit?: number; general?: boolean; academic?: boolean }) => ipcRenderer.invoke('web:search', input),
+  academicSearch: (input: { query: string; providers: import('../shared/web').AcademicSource[] }) => ipcRenderer.invoke('web:academic-search', input),
+  academicCollect: (items: import('../shared/web').AcademicCollectRecord[]) => ipcRenderer.invoke('web:academic-collect', items),
+  webSiteSession: (input: { siteId: string; action: 'open' | 'status' | 'import' | 'verify' | 'clear' }) => ipcRenderer.invoke('web:session', input),
   webFetch: (input: { url: string; forceRefresh?: boolean }) => ipcRenderer.invoke('web:fetch', input),
   webImportHtml: (input: { url: string; html: string }) => ipcRenderer.invoke('web:import-html', input),
   webSnapshots: (input: { query?: string; limit?: number }) => ipcRenderer.invoke('web:snapshots', input),
@@ -330,6 +346,8 @@ const api = {
 
   // ---------- 知识体系 + 统计扩展（v0.7） ----------
   graphKeywords: (category?: string) => ipcRenderer.invoke('graph:keywords', category),
+  graphCitations: (input: { paperId: number; scan?: boolean; online?: boolean }) => ipcRenderer.invoke('graph:citations', input),
+  graphCancel: () => ipcRenderer.invoke('graph:cancel'),
   graphAuthors: (category?: string) => ipcRenderer.invoke('graph:authors', category),
   graphTopics: (category?: string) => ipcRenderer.invoke('graph:topics', category),
   statsExtra: () => ipcRenderer.invoke('stats:extra'),
@@ -353,7 +371,7 @@ const api = {
   zoteroApiStatus: () => ipcRenderer.invoke('zotero:api-status'),
   zoteroApiVerify: (userId: string, apiKey: string) => ipcRenderer.invoke('zotero:api-verify', userId, apiKey),
   zoteroApiSync: (mode: 'full' | 'incremental') => ipcRenderer.invoke('zotero:api-sync', mode),
-  onZoteroSyncDone: (cb: (p: { ok: boolean; imported?: number; skipped?: number; failed?: number; fetched?: number; error?: string; errors?: string[] }) => void) => {
+  onZoteroSyncDone: (cb: (p: { ok: boolean; imported?: number; skipped?: number; failed?: number; fetched?: number; preserved?: number; error?: string; errors?: string[] }) => void) => {
     const h = (_e: unknown, p: unknown) => cb(p as never)
     ipcRenderer.on('zotero:sync-done', h)
     return () => ipcRenderer.removeListener('zotero:sync-done', h)
@@ -392,6 +410,13 @@ const api = {
     projectsSave: (input: import('../shared/projects').ProjectInput, id?: number) => ipcRenderer.invoke('projects:save', input, id),
     projectsRemove: (id: number) => ipcRenderer.invoke('projects:remove', id),
     tasksList: (projectId?: number) => ipcRenderer.invoke('tasks:list', projectId),
+    projectPapersAdd: (id:number, ids:number[]) => ipcRenderer.invoke('projects:papers-add',id,ids),
+    projectPapersList: (id:number) => ipcRenderer.invoke('projects:papers',id),
+    projectArtifacts: (id:number) => ipcRenderer.invoke('projects:artifacts',id),
+    recoveryItems:()=>ipcRenderer.invoke('work:recoveries'),
+    recoverNote:(id:string)=>ipcRenderer.invoke('work:recover-note',id),
+    showRecoveryBackup:(id:string)=>ipcRenderer.invoke('work:show-backup',id),
+    workRuns: () => ipcRenderer.invoke('work:runs'),
     tasksSave: (input: import('../shared/projects').TaskInput, id?: number) => ipcRenderer.invoke('tasks:save', input, id),
     tasksRemove: (id: number) => ipcRenderer.invoke('tasks:remove', id),
 
@@ -404,5 +429,12 @@ const api = {
 }
 
 contextBridge.exposeInMainWorld('api', api)
+if (process.env.CSPAPER_E2E_BACKGROUND==='1' && process.env.CSPAPER_DATA_DIR) {
+  contextBridge.exposeInMainWorld('cspaperTest', {
+    closeWindow:()=>ipcRenderer.send('test:close-window'),
+    setContentSize: (width:number,height:number) => ipcRenderer.invoke('test:set-content-size',width,height),
+    captureWindow: () => ipcRenderer.invoke('test:capture-window')
+  })
+}
 
 export type Api = typeof api

@@ -1,3 +1,4 @@
+import { retainEvidencePdf } from '../evidence-files'
 import crypto from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { Conversation, ConversationMode, Message, MessagePart, MessageRole, MessageStatus, Run, RunEvent, RunEventType, RunStatus } from '../../shared/chat'
@@ -274,6 +275,10 @@ export class ChatRepository {
     const createdAt=new Date().toISOString()
     this.db.prepare('INSERT INTO chat_sources(id,run_id,kind,workspace_id,paper_id,title,document_version,locator_json,snippet,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
       .run(input.id,input.runId,input.kind,input.workspaceId,input.paperId??null,input.title,input.documentVersion??null,JSON.stringify(input.locator),input.snippet,input.status,createdAt)
+    if(input.paperId && input.documentVersion && ['paper_page','paper_selection','chunk'].includes(input.kind)) {
+      const row=this.db.prepare("SELECT path FROM papers WHERE id=? AND source_kind='pdf' AND library_root=(SELECT normalized_root FROM workspaces WHERE id=?)").get(input.paperId,input.workspaceId) as {path:string}|undefined
+      if(row)void retainEvidencePdf(input.workspaceId,input.paperId,input.documentVersion,row.path).catch(()=>undefined)
+    }
     return {...input,createdAt}
   }
 

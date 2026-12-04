@@ -104,12 +104,13 @@ function createZip(entries) {
   return Buffer.concat([...locals, centralBuffer, eocd])
 }
 
-export function createSamplePack() {
+export function createSamplePack({workspaceId, highlights=[]}={}) {
   const papers = Array.from({ length: 6 }, (_, index) => {
     const number = String(index + 1).padStart(2, '0')
     const slug = `mobile-fixture-${number}`
     return {
       slug,
+      ...(workspaceId?{id:String(index+1)}:{}),
       title: `Mobile fixture paper ${number}`,
       authors: `Research Author ${number}`,
       year: 2024 + (index % 3),
@@ -125,7 +126,7 @@ export function createSamplePack() {
   }))
   entries.push({
     name: 'library.json',
-    data: Buffer.from(JSON.stringify({ format: 1, app: 'CSPAPER', exportedAt: 'mobile-regression', papers, highlights: [] }, null, 1), 'utf8')
+    data: Buffer.from(JSON.stringify({ format: workspaceId?2:1, workspaceId, app: 'CSPAPER', exportedAt: 'mobile-regression', papers, highlights }, null, 1), 'utf8')
   })
   return createZip(entries)
 }

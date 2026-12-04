@@ -1,3 +1,5 @@
+import { readEvidencePdf } from '../evidence-files'
+import { ensureWorkspace } from '../workspaces'
 import { renameLibraryCategory } from '../library-files'
 import { updatePaperMetadata, mergePapers, duplicatePapers } from '../paper-service'
 import { collectionPapers, createCollection, listCollections, removeCollection, setPaperInCollection } from '../collection-service'
@@ -33,8 +35,8 @@ export function registerPapersIpc(ctx: IpcCtx): void {
 
   ipcMain.handle('library:scan', async (_e, libPath?: string) => {
     const p = libPath ?? dbmod.getSettings().libraryPath
-    const r = await dbmod.scanLibraryAsync(p)
     if (libPath) dbmod.saveSettings({ libraryPath: libPath })
+    const r = await dbmod.scanLibraryAsync(p)
     const pending = indexNeedsRebuild()
     if (pending && !isIndexRunning()) void buildIndex(send).catch((e) => console.error('[index]', e))
     return { ...r, indexing: pending }
@@ -93,22 +95,27 @@ export function registerPapersIpc(ctx: IpcCtx): void {
   // 导入预检：逐篇 AI 识别推荐分类/标题（不落盘），弹窗展示给用户确认调整
   ipcMain.handle('papers:preview-import', (_e, paths: string[]) => previewImport(paths, send))
   // 首次使用：一键载入随包附带的 3 篇示例文献（复制到临时目录后走正常导入管线，分类「示例文献」）
-  ipcMain.handle('library:load-samples', async () => {
+  ipcMain.handle('library:load-samples', async (_event, slug?: string) => {
     const root = app.isPackaged ? path.join(process.resourcesPath, 'samples') : path.join(app.getAppPath(), 'resources', 'samples')
     const manifestPath = path.join(root, 'samples.json')
     if (!fs.existsSync(manifestPath)) throw new Error('示例文献缺失：安装包未包含 resources/samples')
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Array<{ slug: string; title: string; authors: string; year: number; venue: string; doi: string }>
+    const selected=slug===undefined?manifest:manifest.filter(item=>item.slug===slug)
+    if(!selected.length)throw new Error('找不到这篇内置示例')
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cspaper-samples-'))
-    const items = manifest.map((item) => {
-      const target = path.join(temp, `${item.slug}.pdf`)
-      fs.copyFileSync(path.join(root, item.slug, 'paper.pdf'), target)
-      return { path: target, category: '01-示例文献', meta: { title: item.title, authors: item.authors, year: item.year, venue: item.venue } }
-    })
-    const outcomes = await importPapers(items, send)
-    const scan = await dbmod.scanLibraryAsync(dbmod.getSettings().libraryPath)
-    if (indexNeedsRebuild() && !isIndexRunning()) void buildIndex(send).catch(() => {})
-    send('papers:changed', { ids: outcomes.filter((o) => o.ok).map((o) => o.slug) })
-    return { outcomes, scan }
+    const library = dbmod.getSettings().libraryPath
+    try {
+      const items = selected.map((item) => {
+        const target = path.join(temp, `${item.slug}.pdf`)
+        fs.copyFileSync(path.join(root, item.slug, 'paper.pdf'), target)
+        return { path: target, category: '01-示例文献', meta: { title: item.title, authors: item.authors, year: item.year, venue: item.venue } }
+      })
+      const outcomes = await importPapers(items, send)
+      const scan = await dbmod.scanLibraryAsync(library)
+      if (indexNeedsRebuild() && !isIndexRunning()) void buildIndex(send).catch(() => {})
+      send('papers:changed', { ids: outcomes.filter((o) => o.ok).map((o) => o.slug) })
+      return { outcomes, scan }
+    } finally { fs.rmSync(temp,{force:true,recursive:true}) }
   })
   ipcMain.handle('papers:import', async (_e, items: Array<{ path: string; category?: string }>) => {
     const outcomes = await importPapers(items, send)
@@ -287,6 +294,10 @@ export function registerPapersIpc(ctx: IpcCtx): void {
     return true
   })
 
+  ipcMain.handle('pdf:read-evidence',(_e,id:number,stamp:string)=>{
+    const db=dbmod.getDb()
+    return readEvidencePdf(db,ensureWorkspace(db,dbmod.getSettings().libraryPath).id,id,stamp)
+  })
   ipcMain.handle('pdf:read', async (_e, pdfPath: string) => {
     const libSetting = dbmod.getSettings().libraryPath
     if (!libSetting) throw new Error('文献库未设置，请先在设置中选择工作区文件夹')
@@ -514,23 +525,22 @@ export function registerPapersIpc(ctx: IpcCtx): void {
   ipcMain.handle('papers:merge',(_e,keepId:number,dropIds:number[])=>mergePapers(keepId,dropIds))
   // 独立笔记（库级，不挂某篇文献）
   ipcMain.handle('notes:standalone-list', () =>
-    dbmod.getDb().prepare('SELECT id, title, updated_at FROM standalone_notes ORDER BY updated_at DESC').all()
+    dbmod.getDb().prepare('SELECT id, title, body_md, updated_at FROM active_standalone_notes ORDER BY updated_at DESC').all()
   )
   ipcMain.handle('notes:standalone-get', (_e, id: number) =>
-    dbmod.getDb().prepare('SELECT id, title, body_md FROM standalone_notes WHERE id=?').get(id)
+    dbmod.getDb().prepare('SELECT id, title, body_md FROM active_standalone_notes WHERE id=?').get(id)
   )
   ipcMain.handle('notes:standalone-save', (_e, id: number | null, title: string, body: string) => {
     const db = dbmod.getDb()
     if (id != null) {
-      db.prepare("UPDATE standalone_notes SET title=?, body_md=?, updated_at=datetime('now','localtime') WHERE id=?").run(title, body, id)
+      if (!db.prepare("UPDATE standalone_notes SET title=?, body_md=?, updated_at=datetime('now','localtime') WHERE id IN (SELECT id FROM active_standalone_notes WHERE id=?)").run(title,body,id).changes) throw new Error('笔记不属于当前文库')
       return id
     }
     const r = db.prepare('INSERT INTO standalone_notes(title, body_md) VALUES(?,?)').run(title, body)
     return Number(r.lastInsertRowid)
   })
   ipcMain.handle('notes:standalone-remove', (_e, id: number) => {
-    dbmod.getDb().prepare('DELETE FROM standalone_notes WHERE id=?').run(id)
-    return true
+    return !!dbmod.getDb().prepare('DELETE FROM standalone_notes WHERE id IN (SELECT id FROM active_standalone_notes WHERE id=?)').run(id).changes
   })
   // 回收站（软删除）
   ipcMain.handle('papers:trash', (_e, id: number) => {

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Paper, TagRow } from './types'
-import { catLabel, withAlpha } from './LibraryPane'
-import { catColor, chart8 } from './chart-palette'
+import { catLabel } from './LibraryPane'
+import { catColor } from './chart-palette'
 import './knowledge.css'
 import * as Icon from './Icon'
+import CitationGraphView from './CitationGraphView'
+import StarChart, { type StarPoint } from './StarChart'
 
 /* ============================================================
    知识体系（纵览「知识」tab）
@@ -22,16 +24,6 @@ function mixHex(a: string, b: string, t: number): string {
   return `rgb(${r}, ${g}, ${bl})`
 }
 const isDarkTheme = (): boolean => document.documentElement.getAttribute('data-theme') === 'dark'
-
-// 可复现的伪随机（主题星系重掷布局用）
-function seededRng(seed: number): () => number {
-  let s = seed % 2147483647
-  if (s <= 0) s += 2147483646
-  return () => {
-    s = (s * 16807) % 2147483647
-    return (s - 1) / 2147483646
-  }
-}
 
 // ---------- API 返回结构（与 types.ts 声明一致，局部重写避免耦合） ----------
 interface KwData {
@@ -453,6 +445,10 @@ function SimNetView({
   const [ready, setReady] = useState(false)
   const [empty, setEmpty] = useState(false)
   const [resetTick, setResetTick] = useState(0)
+  const [retryTick, setRetryTick] = useState(0)
+  const [loadError, setLoadError] = useState('')
+  const [graphCount, setGraphCount] = useState<{ shown: number; total: number } | null>(null)
+  const loaded = useRef<{ cat: string; resetTick: number; papers: Paper[] } | null>(null)
   const nodesRef = useRef<GNode[]>([])
   const edgesRef = useRef<GEdge[]>([])
   const dimsRef = useRef<{ w: number; h: number }>({ w: 900, h: 600 })
@@ -469,37 +465,50 @@ function SimNetView({
 
   useEffect(() => {
     if (!visible) return
+    if (loaded.current?.papers === papers && loaded.current.cat === cat && loaded.current.resetTick === resetTick) return
+    const keepLayout = loaded.current?.cat === cat && loaded.current.resetTick === resetTick
+    let current = true
     setReady(false)
     setEmpty(false)
+    setLoadError('')
     void window.api
       .graphData(cat || undefined)
       .then((g) => {
+        if (!current) return
+        loaded.current = { papers, cat, resetTick }
+        setGraphCount({ shown: g.nodes.length, total: g.total ?? g.nodes.length })
         if (g.nodes.length === 0) {
+          nodesRef.current = []
+          edgesRef.current = []
           setEmpty(true)
           return
         }
         const cats = [...new Set(g.nodes.map((n) => n.category))]
         const w = wrapRef.current?.clientWidth || 900
         const h = wrapRef.current?.clientHeight || 600
-        nodesRef.current = g.nodes.map((n, i) => ({
-          ...n,
-          color: catColor(cats, n.category),
-          x: w / 2 + Math.cos((i / Math.max(1, g.nodes.length)) * Math.PI * 2) * w * 0.3,
-          y: h / 2 + Math.sin((i / Math.max(1, g.nodes.length)) * Math.PI * 2) * h * 0.3,
-          vx: 0,
-          vy: 0
-        }))
+        const positions = new Map(keepLayout ? nodesRef.current.map(node => [node.id, node]) : [])
+        nodesRef.current = g.nodes.map((n, i) => {
+          const angle = i / g.nodes.length * Math.PI * 2
+          const previous = positions.get(n.id)
+          return { ...n, color: catColor(cats, n.category), x: previous?.x ?? w / 2 + Math.cos(angle) * w * 0.3,
+            y: previous?.y ?? h / 2 + Math.sin(angle) * h * 0.3, vx: 0, vy: 0 }
+        })
         edgesRef.current = g.edges
         dimsRef.current = { w, h }
         ticksRef.current = 0
-        viewportRef.current=DEFAULT_CANVAS_VIEW
-        setViewport(DEFAULT_CANVAS_VIEW)
+        if (!keepLayout) {
+          viewportRef.current = DEFAULT_CANVAS_VIEW
+          setViewport(DEFAULT_CANVAS_VIEW)
+        }
         setReady(true)
-        setSelected(null)
-        selRef.current = null
+        if (!keepLayout || !g.nodes.some(node => node.id === selRef.current)) {
+          setSelected(null)
+          selRef.current = null
+        }
       })
-      .catch(() => {})
-  }, [visible, papers, resetTick, cat])
+      .catch(error => { if (current) setLoadError(String(error).replace(/^Error:\s*/, '')) })
+    return () => { current = false }
+  }, [visible, papers, resetTick, retryTick, cat])
 
   useEffect(() => {
     if (!visible || !ready) return
@@ -737,6 +746,7 @@ function SimNetView({
         <span className="kv-hint">
           {cat ? `仅「${catLabel(cat)}」内构图。` : ''}圆点 = 文献（颜色 = 分类，大小 = 关联数），连线粗细 = 内容相似度。点击查看详情，可拖拽节点；滚轮缩放，空白处拖拽平移。
         </span>
+        {graphCount && graphCount.shown < graphCount.total && <span className="kv-hint">已显示 {graphCount.shown} / {graphCount.total} 篇，选择分类可缩小范围。</span>}
         <span className="kv-legend">
           {cats.map((c) => (
             <span key={c} className="kv-leg">
@@ -759,7 +769,10 @@ function SimNetView({
             onWheel={onWheel}
           />
         ) : (
-          <div className="kv-empty">{visible ? (empty ? '暂无可构建相似网络的文献（需先建立语义索引）' : '正在计算相似网络…') : ''}</div>
+          <div className="kv-empty">
+            {visible && (loadError ? <div role="alert">{loadError} <button className="btn ghost" onClick={() => setRetryTick(value => value + 1)}>重试</button></div> :
+              empty ? '当前范围没有可显示的文献。' : '正在计算相似网络…')}
+          </div>
         )}
         {ready && (
           <div className="kv-zoom">
@@ -850,7 +863,7 @@ function KeywordCoView({
       id: n.id,
       label: n.id,
       r: Math.min(28, 5 + Math.sqrt(n.n) * 2.4),
-      color: mixHex(dark ? '#6e6257' : '#cdbfa4', dark ? '#e2c391' : '#5b4a3a', Math.pow(n.n / nMax, 0.55))
+      color: mixHex(dark ? '#58769f' : '#98b6e0', dark ? '#a0c6ff' : '#104da9', Math.pow(n.n / nMax, 0.55))
     }))
   }, [data])
 
@@ -1013,249 +1026,71 @@ function AuthorCoView({
   )
 }
 
-// ---------- 视图 4：主题星系（圆打包布局，非力导向） ----------
-interface GalCircle {
-  x: number
-  y: number
-  r: number
-  color: string
-  t: TopicT
-}
+// ---------- 视图 4：主题星系 ----------
+function TopicGalaxyView({ visible, cat, paperById, onOpen }: {
+  visible:boolean;cat:string;paperById:Map<number,Paper>;onOpen:(paper:Paper)=>void
+}):JSX.Element {
+  const [topics,setTopics]=useState<TopicT[]|null>(null)
+  const [selected,setSelected]=useState<number|null>(null)
+  const [error,setError]=useState('')
+  const [attempt,setAttempt]=useState(0)
+  useEffect(()=>{
+    if(!visible)return
+    let active=true
+    setTopics(null);setSelected(null);setError('')
+    void window.api.graphTopics(cat||undefined).then(items=>{
+      if(active)setTopics([...items].sort((a,b)=>b.paperIds.length-a.paperIds.length))
+    }).catch(cause=>{if(active)setError(String(cause).replace(/^Error: /,''))})
+    return ()=>{active=false}
+  },[visible,cat,attempt])
 
-// 简单 circle packing：按半径降序 + 种子洗牌，从中心沿黄金角螺旋外推，避让已放置圆
-function packTopics(topics: TopicT[], w: number, h: number, seed: number): GalCircle[] {
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return []
-  if (topics.length === 0 || w < 80 || h < 80) return []
-  const rand = seededRng(seed * 7919 + 13)
-  const pal = chart8()
-  const cx = w / 2
-  const cy = h / 2
-  const items = topics.map((t) => ({ t, r: Math.max(34, Math.min(96, 22 + Math.sqrt(t.paperIds.length) * 9)) }))
-  for (let i = items.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1))
-    ;[items[i], items[j]] = [items[j], items[i]]
-  }
-  items.sort((a, b) => b.r - a.r)
-  const placed: GalCircle[] = []
-  const start = rand() * Math.PI * 2
-  for (const it of items) {
-    if (placed.length === 0) {
-      placed.push({ x: cx, y: cy, r: it.r, color: '', t: it.t })
-      continue
+  const ordered=(topics??[]).map((topic,id)=>({...topic,id}))
+  const active=ordered.find(topic=>topic.id===selected)
+  const plotted=ordered.slice(0,11)
+  if(active&&!plotted.includes(active))plotted[plotted.length-1]=active
+  const points:StarPoint[]=plotted.map((topic,index)=>{
+    const angle=(index-1)*Math.PI*2/Math.max(1,plotted.length-1)-Math.PI/2
+    return {
+      id:String(topic.id),title:topic.label,detail:`${topic.paperIds.length} 篇`,weight:topic.paperIds.length,
+      x:index===0?.5:.5+Math.cos(angle)*.36,
+      y:index===0?.43:.43+Math.sin(angle)*.29,
+      center:index===0
     }
-    const stepD = 3.2 * ((it.r + 20) / 8)
-    let px = cx
-    let py = cy
-    let found = false
-    let fx = cx
-    let fy = cy
-    let hasFb = false
-    for (let t = 1; t < 4000 && !found; t++) {
-      const d = stepD * Math.sqrt(t)
-      const a = start + t * 2.399963
-      const x = cx + Math.cos(a) * d
-      const y = cy + Math.sin(a) * d
-      if (x - it.r < 8 || x + it.r > w - 8 || y - it.r < 24 || y + it.r > h - 24) continue
-      if (!hasFb) {
-        hasFb = true
-        fx = x
-        fy = y
-      }
-      if (placed.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 >= (p.r + it.r + 10) ** 2)) {
-        px = x
-        py = y
-        found = true
-      }
-    }
-    if (!found) {
-      px = fx
-      py = fy
-    }
-    placed.push({ x: px, y: py, r: it.r, color: '', t: it.t })
-  }
-  placed.forEach((p, i) => {
-    p.color = pal[(i * 5 + seed) % pal.length]
   })
-  return placed
-}
-
-function TopicGalaxyView({
-  visible,
-  cat,
-  paperById,
-  onOpen
-}: {
-  visible: boolean
-  cat: string
-  paperById: Map<number, Paper>
-  onOpen: (p: Paper) => void
-}): JSX.Element {
-  const [topics, setTopics] = useState<TopicT[] | null>(null)
-  const [seed, setSeed] = useState(1)
-  const [selLabel, setSelLabel] = useState<string | null>(null)
-  const boxRef = useRef<HTMLDivElement | null>(null)
-  const [box, setBox] = useState({ w: 900, h: 560 })
-  const [viewport, setViewport] = useState(DEFAULT_CANVAS_VIEW)
-  const viewportRef = useRef(DEFAULT_CANVAS_VIEW)
-  const panRef = useRef<{pointerX:number;pointerY:number;x:number;y:number}|null>(null)
-  const applyViewport=(next:typeof viewport):void=>{viewportRef.current=next;setViewport(next)}
-
-  useEffect(() => {
-    if (!visible) return
-    setTopics(null)
-    setSelLabel(null)
-    applyViewport(DEFAULT_CANVAS_VIEW)
-    let on = true
-    window.api
-      .graphTopics(cat || undefined)
-      .then((d) => {
-        if (on) setTopics(d)
-      })
-      .catch(() => {})
-    return () => {
-      on = false
-    }
-  }, [visible, cat])
-
-  useEffect(() => {
-    const measure = (): void => {
-      const el = boxRef.current
-      if (el && el.clientWidth > 0) setBox({ w: el.clientWidth, h: el.clientHeight })
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [])
-  // topics 加载后 boxRef 才挂载，需补测一次真实容器尺寸（否则按 900×560 默认值布局会错位）
-  useEffect(() => {
-    if (topics === null) return
-    const el = boxRef.current
-    if (el && el.clientWidth > 0 && (el.clientWidth !== box.w || el.clientHeight !== box.h)) {
-      setBox({ w: el.clientWidth, h: el.clientHeight })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topics])
-
-  const placed = useMemo(() => (topics ? packTopics(topics, box.w, box.h, seed) : []), [topics, box, seed])
-  const selTopic = topics?.find((t) => t.label === selLabel) ?? null
-  const selPapers = selTopic ? selTopic.paperIds.map((id) => paperById.get(id)).filter((p): p is Paper => !!p) : []
-  const dark = isDarkTheme()
-
-  return (
-    <div className="kv-view">
-      <div className="kv-head">
-        <span className="kv-hint">每个圆 = 一个主题簇（大小 ∝ 论文数，圆下缘小字为高频关键词）。点击圆查看主题详情。</span>
-        <span className="kv-nav-right">
-          <button
-            className="kv-chip"
-            title="重掷星系布局"
-            onClick={() => {
-              setSeed((s) => s + 1)
-              setSelLabel(null)
-            }}
-          >
-            <Icon.Refresh size={12} /> 重新排布
-          </button>
-        </span>
-      </div>
-      {topics === null ? (
-        <div className="kv-empty">{visible ? '正在聚类主题…' : ''}</div>
-      ) : placed.length === 0 ? (
-        <div className="kv-empty">该分类暂无主题聚类</div>
-      ) : (
-        <div
-          className="kv-galaxy"
-          ref={boxRef}
-          onWheel={(event)=>{
-            event.preventDefault()
-            const rect=event.currentTarget.getBoundingClientRect()
-            applyViewport(canvasZoomAt(viewportRef.current,event.deltaY<0?1.12:1/1.12,event.clientX-rect.left,event.clientY-rect.top))
-          }}
-          onMouseDown={(event)=>{
-            if(event.target!==event.currentTarget)return
-            panRef.current={pointerX:event.clientX,pointerY:event.clientY,x:viewportRef.current.x,y:viewportRef.current.y}
-          }}
-          onMouseMove={(event)=>{
-            if(!panRef.current)return
-            applyViewport({...viewportRef.current,x:panRef.current.x+event.clientX-panRef.current.pointerX,y:panRef.current.y+event.clientY-panRef.current.pointerY})
-          }}
-          onMouseUp={()=>{panRef.current=null}}
-          onMouseLeave={()=>{panRef.current=null}}
-        >
-          <div className="kv-galaxy-layer" style={{transform:`translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`}}>
-          {placed.map((c) => (
-            <div
-              key={c.t.label}
-              className={`kv-cluster ${selLabel === c.t.label ? 'on' : ''}`}
-              style={{
-                left: c.x - c.r,
-                top: c.y - c.r,
-                width: c.r * 2,
-                height: c.r * 2,
-                borderColor: c.color,
-                background: withAlpha(c.color, dark ? 0.26 : 0.18)
-              }}
-              title={c.t.label}
-              onClick={() => setSelLabel(selLabel === c.t.label ? null : c.t.label)}
-            >
-              <div className="kv-cluster-name" style={{ fontSize: Math.max(11, Math.min(15, Math.round(c.r * 0.2))) }}>
-                {c.t.label}
-              </div>
-              <div className="kv-cluster-count">{c.t.paperIds.length} 篇</div>
-              {c.t.keywords.length > 0 && (
-                <div className="kv-cluster-kws" style={{ color: c.color }}>
-                  {c.t.keywords.slice(0, 3).join(' · ')}
-                </div>
-              )}
-            </div>
-          ))}
-          </div>
-          <div className="kv-zoom">
-            <button type="button" title="缩小" onClick={()=>applyViewport(canvasZoomAt(viewportRef.current,1/1.2,box.w/2,box.h/2))}>−</button>
-            <span className="kv-zoom-value">{Math.round(viewport.scale*100)}%</span>
-            <button type="button" title="放大" onClick={()=>applyViewport(canvasZoomAt(viewportRef.current,1.2,box.w/2,box.h/2))}>+</button>
-            <button type="button" title="复位缩放" onClick={()=>applyViewport(DEFAULT_CANVAS_VIEW)}>重置</button>
-          </div>
-        </div>
-      )}
-      {selTopic && (
-        <div className="kv-panel">
-          <div className="kv-panel-head">
-            <span className="kv-panel-title">{selTopic.label}</span>
-            <button className="kv-panel-close" title="关闭" onClick={() => setSelLabel(null)}>
-              ×
-            </button>
-          </div>
-          <div className="kv-panel-sub">{selTopic.paperIds.length} 篇论文{cat ? `（${catLabel(cat)}内）` : ''}</div>
-          {selTopic.keywords.length > 0 && (
-            <>
-              <div className="kv-panel-sec">主题关键词</div>
-              <div className="kv-panel-kws">
-                {selTopic.keywords.map((k) => (
-                  <span key={k} className="kv-kw-chip">
-                    {k}
-                  </span>
-                ))}
-              </div>
-            </>
-          )}
-          {selPapers.length > 0 && (
-            <>
-              <div className="kv-panel-sec">簇内文献</div>
-              <div className="kv-panel-list">
-                {selPapers.map((p) => (
-                  <div key={p.id} className="kv-panel-row" title={p.title} onClick={() => onOpen(p)}>
-                    <span className="kv-ell">{p.title}</span>
-                    <span className="kv-panel-meta">{p.year ?? ''}</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      )}
+  const papers=active?.paperIds.map(id=>paperById.get(id)).filter((paper):paper is Paper=>!!paper)??[]
+  return <div className="kv-view">
+    <div className="kv-head">
+      <span className="kv-hint">节点对应主题簇，大小表示文献数量。选择节点或列表项查看主题关键词和文献。</span>
     </div>
-  )
+    {error?<div className="kv-empty" role="alert"><div>{error} <button type="button" className="btn ghost" onClick={()=>setAttempt(value=>value+1)}>重试</button></div></div>:
+      topics===null?<div className="kv-empty" role="status">{visible?'正在聚类主题…':''}</div>:
+      points.length===0?<div className="kv-empty">该分类暂无主题聚类</div>:
+      <div className="topic-explorer">
+        <div className="cg-map-wrap">
+          <StarChart key={cat} points={points} selected={selected===null?null:String(selected)} onSelect={id=>setSelected(Number(id))}
+            className="kv-galaxy topic-sky" label="主题星图，支持方向键平移与加减键缩放"/>
+          {ordered.length>points.length&&<p className="cg-map-key">图中显示 {points.length} / {ordered.length} 个主题，其余可在主题列表选择。</p>}
+        </div>
+        <div className="topic-side">
+          <div className="topic-list" aria-label="可访问的主题列表">
+            <h3>主题列表</h3>
+            {ordered.map(topic=><button type="button" key={topic.id} aria-pressed={topic.id===selected} onClick={()=>setSelected(topic.id)}>
+              <span>{topic.label}</span><small>{topic.paperIds.length} 篇{topic.keywords.length?` · ${topic.keywords.slice(0,3).join('、')}`:''}</small>
+            </button>)}
+          </div>
+          {active&&<section className="topic-detail" aria-label="主题详情">
+            <div className="kv-panel-head"><h3>{active.label}</h3><button type="button" className="kv-panel-close" aria-label="关闭主题详情" onClick={()=>setSelected(null)}>×</button></div>
+            <div className="kv-panel-sub">{active.paperIds.length} 篇论文{cat?`（${catLabel(cat)}内）`:''}</div>
+            {active.keywords.length>0&&<div className="kv-panel-kws" aria-label="主题关键词">{active.keywords.map(keyword=><span key={keyword} className="kv-kw-chip">{keyword}</span>)}</div>}
+            <div className="kv-panel-list" aria-label="主题文献">
+              {papers.map(paper=><button key={paper.id} type="button" className="kv-panel-row" title={paper.title} onClick={()=>onOpen(paper)}>
+                <span className="kv-ell">{paper.title}</span><span className="kv-panel-meta">{paper.year??''}</span>
+              </button>)}
+            </div>
+          </section>}
+        </div>
+      </div>}
+  </div>
 }
 
 // ---------- 视图 5：知识库（AI 综述卡片 + 标签体系沉淀） ----------
@@ -1368,8 +1203,9 @@ function KnowledgeBaseView({
 }
 
 // ---------- 对外入口：知识 tab（子导航 + 统一分类筛选） ----------
-type SubTab = 'sim' | 'kw' | 'au' | 'topic' | 'kb'
+type SubTab = 'citations' | 'sim' | 'kw' | 'au' | 'topic' | 'kb'
 const SUBTABS: Array<{ key: SubTab; label: string }> = [
+  { key: 'citations', label: '引文关系' },
   { key: 'sim', label: '相似网络' },
   { key: 'kw', label: '关键词共现' },
   { key: 'au', label: '作者合作' },
@@ -1381,15 +1217,18 @@ export default function KnowledgeView({
   papers,
   visible,
   onOpen,
-  focusCategory
+  focusCategory,
+  seed
 }: {
   papers: Paper[]
   visible: boolean
   onOpen: (p: Paper) => void
   /** Coming from a category in the library tree focuses the network on that category. */
   focusCategory?: string | null
+  seed?: { paperId: number }
 }): JSX.Element | null {
-  const [sub, setSub] = useState<SubTab>('sim')
+  const [sub, setSub] = useState<SubTab>(seed ? 'citations' : 'sim')
+  useEffect(() => { if (seed) setSub('citations') }, [seed])
   const cats = useMemo(() => [...new Set(papers.map((p) => p.category))].sort((a, b) => a.localeCompare(b)), [papers])
   const [cat, setCat] = useState(focusCategory ?? '')
   useEffect(() => { if (focusCategory) setCat(focusCategory) }, [focusCategory])
@@ -1404,7 +1243,7 @@ export default function KnowledgeView({
             {t.label}
           </button>
         ))}
-        <span className="kv-nav-right">
+        {sub !== 'citations' && <span className="kv-nav-right">
           <span className="kv-cat-label">分类</span>
           <select className="kv-cat" value={cat} onChange={(e) => setCat(e.target.value)} title="只看某个分类内的知识体系">
             <option value="">全部分类</option>
@@ -1414,8 +1253,9 @@ export default function KnowledgeView({
               </option>
             ))}
           </select>
-        </span>
+        </span>}
       </div>
+      {sub === 'citations' && <CitationGraphView papers={papers} seed={seed} />}
       {sub === 'sim' && <SimNetView papers={papers} visible={visible} cat={cat} onOpen={onOpen} />}
       {sub === 'kw' && <KeywordCoView visible={visible} cat={cat} paperById={paperById} onOpen={onOpen} />}
       {sub === 'au' && <AuthorCoView visible={visible} cat={cat} catPapers={catPapers} onOpen={onOpen} />}

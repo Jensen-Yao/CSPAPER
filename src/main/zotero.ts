@@ -1,13 +1,12 @@
-// Zotero 文献库导入：读取 Zotero 数据目录下的 zotero.sqlite（只读副本），
-// 把条目元数据 + PDF 附件 + 分类（collection → CSPAPER 分类）迁入本地文献库。
-// 兼容 Zotero 7 / 6：默认数据目录与 prefs.js 指定目录都支持；Zotero 正在运行时通过
-// 复制数据库副本规避文件锁与 WAL 未合并问题。
+// 读取 Zotero 数据目录，按一致的 SQLite 快照迁移元数据、PDF、分类、笔记和标注。
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import Database from 'better-sqlite3'
-import { getSettings, scanLibraryAsync } from './db'
+import { createHash, randomUUID } from 'node:crypto'
+import { getSettings, scanLibraryAsync, type Paper } from './db'
 import { sanitizeCategoryName, findCategoryDir, nextCategoryDir } from './import'
+import { normalizePath, parseFrontmatter, patchFrontmatter, readPaperMarkdown } from './paper-files'
 
 export interface ZoteroPaper {
   key: string
@@ -21,6 +20,9 @@ export interface ZoteroPaper {
   tags: string[]
   notes: string[] // Zotero 子笔记（已去 HTML 标签）
   pdf: string // PDF 附件绝对路径
+  doi?: string
+  scope?: string
+  annotations?: Array<{key:string;page:number|null;text:string;comment:string}>
 }
 
 export interface ZoteroDetectResult {
@@ -38,6 +40,7 @@ export interface ZoteroImportItem {
   key: string
   // 目标分类：空 = 用条目在 Zotero 里的第一个分类；'inbox' = 未分类
   category?: string
+  scope?: string
 }
 
 export interface ZoteroOutcome {
@@ -47,6 +50,7 @@ export interface ZoteroOutcome {
   category?: string
   skipped?: boolean // 库里已有同 key 文献，跳过避免重复导入
   error?: string
+  scope?: string
 }
 
 // 排除的技术性条目类型：其余一切有标题的条目（期刊/会议/书籍/网页/报告/专利/报纸/标准…）都可导入
@@ -91,6 +95,7 @@ interface ZoteroRow {
   itemID: number
   key: string
   typeName: string
+  libraryID:number
 }
 
 export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
@@ -100,9 +105,7 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
   const sqlite = path.join(dataDir, 'zotero.sqlite')
   if (!fs.existsSync(sqlite)) return { dataDir, items: [], error: '该目录下没有 zotero.sqlite' }
 
-  // 优先只读直读原库（Zotero 通常只持共享锁）。
-  // 被独占锁挡住时回退：复制主库文件到临时目录打开；Zotero 写入瞬间可能复制到
-  // 撕裂页，用 quick_check 校验并最多重试 5 次（每次间隔 400ms）。
+  // 只读连接在事务中读取一致视图。只有没有活跃 WAL 时才使用主文件副本。
   let db: Database.Database | null = null
   let tmp: string | null = null
   let lastErr = ''
@@ -114,11 +117,18 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
       lastErr = String(e1)
     }
     try {
-      tmp = os.tmpdir() + '/cspaper-zotero-' + Date.now() + '-' + attempt + '.sqlite'
-      fs.copyFileSync(sqlite, tmp)
+      const wal=sqlite+'-wal'
+      if(fs.existsSync(wal)&&fs.statSync(wal).size>0){
+        lastErr='存在尚未合并的 Zotero 写入，请关闭 Zotero 后重试'
+        break
+      }
+      const stamp=fs.statSync(sqlite).mtimeMs
+      tmp = path.join(os.tmpdir(), 'cspaper-zotero-' + randomUUID() + '.sqlite')
+      fs.copyFileSync(sqlite, tmp, fs.constants.COPYFILE_EXCL)
       db = new Database(tmp, { readonly: true })
       const qc = (db.prepare('PRAGMA quick_check').get() as { quick_check?: string }).quick_check
-      if (qc !== 'ok') throw new Error('副本未通过一致性校验: ' + qc)
+      if (qc !== 'ok' || fs.statSync(sqlite).mtimeMs!==stamp || (fs.existsSync(wal)&&fs.statSync(wal).size>0))
+        throw new Error('Zotero 文件在复制期间已变化，请重新预览')
       break
     } catch (e2) {
       lastErr = String(e2)
@@ -131,9 +141,16 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
   if (!db) return { dataDir, items: [], error: `无法读取 zotero.sqlite：${lastErr}（Zotero 可能正在写入，已重试 5 次）` }
 
   try {
+    db.exec('BEGIN')
+    const tables=new Set((db.prepare('SELECT name FROM sqlite_master WHERE type=?').all('table') as Array<{name:string}>).map(row=>row.name))
+    const hasLibrary=(db.prepare('PRAGMA table_info(items)').all() as Array<{name:string}>).some(c=>c.name==='libraryID')
+    const localScope='local:'+createHash('sha256').update(normalizePath(dataDir)).digest('hex').slice(0,16)
+    const account=tables.has('settings')?db.prepare("SELECT value FROM settings WHERE setting='account' AND key='userID'").get() as {value:string|number}|undefined:undefined
+    const userId=String(account?.value??'').replace(/^"|"$/g,'')
+    const groups=tables.has('groups')?new Map((db.prepare('SELECT libraryID,groupID FROM groups').all() as Array<{libraryID:number;groupID:number}>).map(row=>[row.libraryID,row.groupID])):new Map<number,number>()
     const rows = db
       .prepare(
-        `SELECT i.itemID AS itemID, i.key AS key, it.typeName AS typeName
+        `SELECT i.itemID AS itemID, i.key AS key, it.typeName AS typeName, ${hasLibrary?'i.libraryID':'0'} AS libraryID
          FROM items i JOIN itemTypes it ON it.itemTypeID = i.itemTypeID
          WHERE it.typeName NOT IN (${[...SKIP_TYPES].map(() => '?').join(',')})
            AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = i.itemID)`
@@ -167,6 +184,12 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
       `SELECT n.note AS note FROM itemNotes n JOIN items i2 ON i2.itemID = n.itemID
        WHERE n.parentItemID = ? AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID = i2.itemID)`
     )
+    const annotationStmt=tables.has('itemAnnotations')?db.prepare(
+      `SELECT i.key AS key, a.text AS text, a.comment AS comment, a.position AS position
+       FROM itemAnnotations a JOIN items i ON i.itemID=a.itemID
+       WHERE a.parentItemID=? AND NOT EXISTS (SELECT 1 FROM deletedItems d WHERE d.itemID=a.itemID)
+       ORDER BY a.sortIndex, i.key`
+    ):null
     const stripHtml = (html: string): string =>
       html
         .replace(/<br\s*\/?>/gi, '\n')
@@ -191,10 +214,13 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
 
       // PDF 附件：imported_file（storage:<文件名>，文件在 storage/<附件key>/ 下）或 linked_file（绝对路径）
       let pdf = ''
-      for (const att of attStmt.all(row.itemID) as Array<{ itemID: number; linkMode: number; path: string; key: string }>) {
+      const attachments=attStmt.all(row.itemID) as Array<{ itemID: number; linkMode: number; path: string; key: string }>
+      for (const att of attachments) {
         let p = ''
         if ((att.linkMode === 0 || att.linkMode === 1) && att.path?.startsWith('storage:')) {
-          p = path.join(dataDir, 'storage', att.key, att.path.slice('storage:'.length))
+          const file=att.path.slice('storage:'.length)
+          if(/^[A-Z0-9]{8}$/i.test(att.key)&&file&&file!=='.'&&file!=='..'&&!/[\\/:]/.test(file))
+            p = path.join(dataDir, 'storage', att.key, file)
         } else if (att.linkMode === 2 && att.path && path.isAbsolute(att.path)) {
           p = att.path
         }
@@ -205,8 +231,8 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
       }
       // 没有 PDF 附件的条目也纳入导入（生成题录占位页）——只迁带 PDF 的会丢掉大半个库
 
-      const authors = (creatorStmt.all(row.itemID) as Array<{ firstName: string; lastName: string }>)
-        .map((c) => `${c.firstName} ${c.lastName}`.trim())
+      const authors = (creatorStmt.all(row.itemID) as Array<{ firstName: string|null; lastName: string|null }>)
+        .map((c) => `${c.firstName??''} ${c.lastName??''}`.trim())
         .filter(Boolean)
         .join(', ')
       const year = parseInt((fields.date ?? '').match(/(19|20)\d{2}/)?.[0] ?? '', 10) || null
@@ -214,32 +240,98 @@ export function previewZotero(dataDirRaw?: string): ZoteroPreviewResult {
       const collections = (collStmt.all(row.itemID) as Array<{ name: string }>).map((c) => c.name)
       const abstract = stripHtml(fields.abstractNote ?? '')
       const tags = (tagsStmt.all(row.itemID) as Array<{ name: string }>).map((t) => t.name.trim()).filter(Boolean)
-      const notes = (noteStmt.all(row.itemID) as Array<{ note: string }>)
-        .map((n) => stripHtml(n.note))
+      const notes = (noteStmt.all(row.itemID) as Array<{ note: string|null }>)
+        .map((n) => stripHtml(n.note??''))
         .filter(Boolean)
 
-      items.push({ key: row.key, itemType: row.typeName, title, authors, year, venue, collections, abstract, tags, notes, pdf })
+      const annotations=attachments.flatMap(attachment=>(annotationStmt?.all(attachment.itemID)??[]) as Array<{key:string;text:string|null;comment:string|null;position:string|null}>).flatMap(mark=>{
+        const text=stripHtml(mark.text??''),comment=stripHtml(mark.comment??'')
+        if(!text&&!comment)return []
+        let page:number|null=null
+        try{const parsed=JSON.parse(mark.position??'{}');if(Number.isInteger(parsed.pageIndex)&&parsed.pageIndex>=0)page=parsed.pageIndex+1}catch{}
+        return [{key:mark.key,page,text,comment}]
+      })
+      const groupId=groups.get(row.libraryID)
+      const scope=groupId?'group:'+groupId:userId?'user:'+userId:localScope
+      items.push({ key: row.key,scope,doi:fields.DOI??'',itemType: row.typeName, title, authors, year, venue, collections, abstract, tags, notes, pdf,annotations })
     }
     items.sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title))
     return { dataDir, items }
   } catch (err) {
     return { dataDir, items: [], error: `解析 Zotero 库失败：${String(err)}` }
   } finally {
+    if(db.inTransaction)db.exec('ROLLBACK')
     db.close()
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
+    if (tmp) fs.rmSync(tmp, { force: true })
   }
 }
 
 // ---------- 导入 ----------
-const eqKey = (dirName: string, key: string): boolean => dirName.toLowerCase().endsWith(`-${key.toLowerCase()}`)
+interface ZoteroBinding {
+  folder: string
+  scope: string
+  doi: string
+  title: string
+  version: number
+  isRecord: boolean
+}
 
-function noteMd(p: ZoteroPaper): string {
-  const q = (s: string): string => s.replace(/"/g, "'")
-  const tagLine = p.tags.length ? `tags: [${p.tags.map((t) => q(t)).join(', ')}]` : 'tags: [status/unread]'
-  let s = `---\ntitle: "${q(p.title)}"\nauthors: "${q(p.authors)}"\nyear: ${p.year ?? 'null'}\nvenue: "${q(p.venue)}"\nabstract: "${q(p.abstract || '')}"\nzotero: "${p.key}"\nsource_kind: ${p.pdf ? 'pdf' : 'record'}\n${tagLine}\nstatus: unread\n---\n\n# ${p.title}\n\n- **作者:** ${p.authors || '（作者见原文）'}\n- **发表:** ${p.venue || `${p.year ?? ''}（待核实）`}\n- **来源:** Zotero 导入（key: ${p.key}）\n`
+/** Snapshot the identifying fields once per operation. Do not retain note bodies across writes. */
+export function indexZoteroBindings(libraryPapers: string) {
+  const byKey = new Map<string, Map<string, ZoteroBinding>>()
+  const remember = (folder: string, metadata: Record<string, string>): void => {
+    const name = path.basename(folder)
+    const oldKey = metadata['zotero-version'] !== undefined && name.includes('-') ? name.split('-').at(-1) : ''
+    const key = (metadata.zotero ?? oldKey ?? '').toLowerCase()
+    if (!key) return
+    const entries = byKey.get(key) ?? new Map<string, ZoteroBinding>()
+    entries.set(folder, {
+      folder,
+      scope: metadata['zotero-scope'] ?? '',
+      doi: metadata.doi ?? '',
+      title: metadata.title ?? '',
+      version: parseInt(metadata['zotero-version'] ?? '', 10) || 0,
+      isRecord: metadata.source_kind === 'record'
+    })
+    byKey.set(key, entries)
+  }
+  if (fs.existsSync(libraryPapers)) {
+    for (const category of fs.readdirSync(libraryPapers, { withFileTypes: true })) {
+      if (!category.isDirectory()) continue
+      const directory = path.join(libraryPapers, category.name)
+      for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
+        if (!item.isDirectory() || item.name.startsWith('.')) continue
+        const folder = path.join(directory, item.name)
+        try {
+          const doc = readPaperMarkdown(path.join(folder, 'paper.pdf'), item.name)
+          remember(folder, parseFrontmatter(doc.raw))
+        } catch { /* Unreadable companion files cannot identify this item. */ }
+      }
+    }
+  }
+  const find = (key: string, scope?: string, identity?: { title?: string; doi?: string }): ZoteroBinding | undefined => {
+    for (const entry of byKey.get(key.toLowerCase())?.values() ?? []) {
+      if (!scope || !entry.scope || entry.scope === scope) return entry
+      if (!(entry.scope.startsWith('local:') || scope.startsWith('local:'))) continue
+      const exactDoi = identity?.doi && entry.doi && entry.doi.trim().toLowerCase() === identity.doi.trim().toLowerCase()
+      const exactTitle = identity?.title && entry.title && entry.title.trim().toLowerCase() === identity.title.trim().toLowerCase()
+      if (exactDoi || (!identity?.doi || !entry.doi) && exactTitle) return entry
+    }
+  }
+  return { find, remember }
+}
+
+function noteMd(p: ZoteroPaper, hasPdf:boolean): string {
+  let s = patchFrontmatter('# '+p.title+'\n',{
+    title:p.title,authors:p.authors,year:p.year,venue:p.venue,abstract:p.abstract,doi:p.doi??'',zotero:p.key,
+    'zotero-scope':p.scope??'',source_kind:hasPdf?'pdf':'record',tags:p.tags,status:'unread'
+  })
   if (p.abstract) s += `\n## 摘要\n\n${p.abstract}\n`
   if (p.tags.length) s += `\n## Zotero 标签\n\n${p.tags.map((t) => `- ${t}`).join('\n')}\n`
   for (const n of p.notes) s += `\n## Zotero 笔记\n\n${n}\n`
+  if(p.annotations?.length)s+='\n## Zotero 标注\n\n'+p.annotations.map(mark=>
+    '> '+(mark.page?'第 '+mark.page+' 页 · ':'')+mark.text+(mark.comment?'\n\n备注： '+mark.comment:'')
+  ).join('\n\n')+'\n'
   return s
 }
 
@@ -249,50 +341,61 @@ export async function importFromZotero(
 ): Promise<ZoteroOutcome[]> {
   const cache = lastPreview
   if (!cache || cache.items.length === 0) throw new Error('请先完成 Zotero 库预览再导入')
-  const byKey = new Map(cache.items.map((it) => [it.key, it]))
   const s = getSettings()
+  if(cache.workspace!==normalizePath(s.libraryPath))throw new Error('工作区已切换，请重新预览 Zotero 库')
   const libPapers = path.join(s.libraryPath, 'papers')
   fs.mkdirSync(libPapers, { recursive: true })
+  const bindings = indexZoteroBindings(libPapers)
+  const previewByKey = new Map<string, ZoteroPaper[]>()
+  for (const item of cache.items) {
+    const candidates = previewByKey.get(item.key) ?? []
+    candidates.push(item)
+    previewByKey.set(item.key, candidates)
+  }
 
   const outcomes: ZoteroOutcome[] = []
   for (let i = 0; i < selected.length; i++) {
     const sel = selected[i]
-    const item = byKey.get(sel.key)
+    const candidates=(previewByKey.get(sel.key) ?? []).filter(it=>!sel.scope||sel.scope===it.scope)
+    const item = candidates.length===1?candidates[0]:undefined
     const title = item?.title ?? sel.key
     send('zotero:progress', { done: i, total: selected.length, current: title })
-    const oc: ZoteroOutcome = { key: sel.key, title, ok: false }
+    const oc: ZoteroOutcome = { key: sel.key, scope:item?.scope??sel.scope, title, ok: false }
     try {
       if (!item) throw new Error('预览数据过期，请重新预览')
+      const existing = bindings.find(item.key,item.scope,item)
+      if (existing) {
+        oc.ok = true
+        oc.skipped = true
+        oc.category = path.basename(path.dirname(existing.folder)).replace(/^\d+-/, '')
+        outcomes.push(oc)
+        send('zotero:file', oc)
+        continue
+      }
       // 目标分类：用户明确选择（含「未分类」）优先；未选择时沿用 Zotero 的第一个分类；分类名保留中文
       const manual = sanitizeCategoryName(sel.category ?? '')
       const catName = manual ? (manual === 'inbox' ? 'inbox' : manual) : sanitizeCategoryName(item.collections[0] ?? '') || 'inbox'
       let dir = catName === 'inbox' ? path.join(libPapers, '99-inbox') : findCategoryDir(libPapers, catName)
       if (!dir) dir = nextCategoryDir(libPapers, catName)
       fs.mkdirSync(dir, { recursive: true })
-      // 去重：同分类下已有以 -<key> 结尾的文件夹说明导入过，跳过
-      const existing = fs.existsSync(dir) ? fs.readdirSync(dir).find((d) => eqKey(d, item.key)) : undefined
-      if (existing) {
-        oc.ok = true
-        oc.skipped = true
-        oc.category = path.basename(dir).replace(/^\d+-/, '')
-        outcomes.push(oc)
-        send('zotero:file', oc)
-        continue
-      }
-      const slug = `${item.year ?? 'nd'}-${item.key.toLowerCase()}`
+      const baseSlug = `${item.year ?? 'nd'}-${item.key.toLowerCase()}`
+      const slug=fs.existsSync(path.join(dir,baseSlug))?
+        baseSlug+'-'+createHash('sha256').update(item.scope??item.key).digest('hex').slice(0,8):baseSlug
       const dest = path.join(dir, slug)
-      fs.mkdirSync(dest, { recursive: true })
-      if (item.pdf && fs.existsSync(item.pdf)) {
-        fs.copyFileSync(item.pdf, path.join(dest, 'paper.pdf'))
-      } else {
-        // 无 PDF 条目：生成题录占位页（可检索、可引用；拿到原文后替换 paper.pdf 即可）
-        const { createPlaceholderPdf } = await import('./records')
-        fs.writeFileSync(
-          path.join(dest, 'paper.pdf'),
-          await createPlaceholderPdf({ title: item.title, authors: item.authors, year: item.year, venue: item.venue, abstract: item.abstract })
-        )
-      }
-      fs.writeFileSync(path.join(dest, `${slug}.md`), noteMd(item))
+      const staging=fs.mkdtempSync(path.join(dir,'.zotero-import-'))
+      try{
+        const hasPdf=!!item.pdf&&fs.existsSync(item.pdf)
+        if(hasPdf)fs.copyFileSync(item.pdf,path.join(staging,'paper.pdf'))
+        else{
+          const { createPlaceholderPdf } = await import('./records')
+          fs.writeFileSync(path.join(staging,'paper.pdf'),await createPlaceholderPdf({title:item.title,authors:item.authors,year:item.year,venue:item.venue,abstract:item.abstract,doi:item.doi}))
+        }
+        if(normalizePath(getSettings().libraryPath)!==cache.workspace)throw new Error('工作区已切换')
+        const md = noteMd(item,hasPdf)
+        fs.writeFileSync(path.join(staging,slug+'.md'),md)
+        fs.renameSync(staging,dest)
+        bindings.remember(dest, parseFrontmatter(md))
+      }finally{fs.rmSync(staging,{recursive:true,force:true})}
       oc.ok = true
       oc.category = path.basename(dir).replace(/^\d+-/, '')
     } catch (err) {
@@ -307,10 +410,28 @@ export async function importFromZotero(
 }
 
 // 预览结果缓存：导入按 key 取条目；预览数据过期（数据目录被移动等）时报错提示重新预览
-let lastPreview: ZoteroPreviewResult | null = null
+let lastPreview: (ZoteroPreviewResult & {workspace:string}) | null = null
 
 // IPC 预览入口：缓存完整结果供导入使用，并返回给界面展示
 export function previewZoteroForUi(dataDir?: string): ZoteroPreviewResult {
-  lastPreview = previewZotero(dataDir)
+  lastPreview = {...previewZotero(dataDir),workspace:normalizePath(getSettings().libraryPath)}
   return lastPreview
+}
+
+export function exportZoteroRis(papers:Paper[]):string {
+  const types:Record<string,string>={'article-journal':'JOUR',journalArticle:'JOUR','paper-conference':'CPAPER',conferencePaper:'CPAPER',
+    book:'BOOK',chapter:'CHAP',bookSection:'CHAP',report:'RPRT',thesis:'THES',webpage:'ELEC',article:'UNPB'}
+  const escaped=(value:unknown)=>String(value??'').replace(/[\r\n]+/g,' ').trim()
+  return papers.map(paper=>{
+    let source:Record<string,unknown>={}
+    try {source=JSON.parse(paper.csl||'{}')||{}} catch { /* Optional citation metadata. */ }
+    const values:Array<[string,unknown]>=[
+      ['TY',types[paper.item_type??'']??'GEN'],['TI',paper.title],
+      ...String(paper.authors??'').split(/[,;，；]/).map((author):[string,string]=>['AU',author]),
+      ['PY',paper.year],['T2',paper.venue],['DO',paper.doi],['AB',paper.abstract],
+      ['VL',source.volume],['IS',source.issue],['PB',source.publisher],['UR',source.URL],
+      ...(paper.tags??[]).map((tag):[string,string]=>['KW',tag])
+    ]
+    return values.filter(([,value])=>escaped(value)).map(([field,value])=>field+'  - '+escaped(value)).join('\r\n')+'\r\nER  - \r\n'
+  }).join('\r\n')
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { BRAND_BLUE } from './theme'
 
 const dateSchema=z.string().refine(value=>{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false
@@ -13,7 +14,7 @@ export const taskPrioritySchema=z.enum(['low','medium','high'])
 export const projectInputSchema=z.object({
   name:z.string().trim().min(1).max(120),
   description:z.string().trim().max(2000).default(''),
-  color:z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#9e3b2f'),
+  color:z.string().regex(/^#[0-9a-fA-F]{6}$/).default(BRAND_BLUE),
   status:projectStatusSchema.default('active'),
   dueDate:dateSchema.nullable().default(null)
 }).strict()

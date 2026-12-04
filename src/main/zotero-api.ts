@@ -1,4 +1,4 @@
-import { normalizePath, notesFromMarkdown, paperFiles, parseFrontmatter, patchFrontmatter, readPaperMarkdown, replaceMarkdownNotes, writeFilesAtomically } from './paper-files'
+import { normalizePath, notesFromMarkdown, parseFrontmatter, patchFrontmatter, readPaperMarkdown, writeFilesAtomically } from './paper-files'
 // Zotero Web API v3 同步（v0.9）：userId + apiKey 直连 api.zotero.org。
 // 分页（limit=100 + Total-Results）、429 退避、Last-Modified-Version → since= 增量游标（存 meta 表）。
 // 采集：条目 + 分类映射 + 标签 + 子笔记 + **PDF 标注**（children 端点）+ CSL-JSON + stored PDF 附件下载（限速）。
@@ -11,11 +11,12 @@ import { getDb, getSettings, getMeta, setMeta, scanLibraryAsync } from './db'
 import { sanitizeCategoryName, findCategoryDir, nextCategoryDir } from './import'
 import { createPlaceholderPdf } from './records'
 import { runFileOperation } from './operations/journal'
+import { indexZoteroBindings } from './zotero'
 
 const API = 'https://api.zotero.org'
 const API_VERSION = '3'
-function syncKey():string { const s=getSettings();return 'zotero.syncVersion:'+s.zoteroUserId+':'+normalizePath(s.libraryPath) }
-function lastSyncKey():string { const s=getSettings();return 'zotero.lastSyncAt:'+s.zoteroUserId+':'+normalizePath(s.libraryPath) }
+function syncKey(s:ReturnType<typeof getSettings>):string { return 'zotero.syncVersion:'+s.zoteroUserId+':'+normalizePath(s.libraryPath) }
+function lastSyncKey(s:ReturnType<typeof getSettings>):string { return 'zotero.lastSyncAt:'+s.zoteroUserId+':'+normalizePath(s.libraryPath) }
 
 export interface ZoteroApiStatus {
   configured: boolean
@@ -27,14 +28,14 @@ export function apiStatus(): ZoteroApiStatus {
   const s = getSettings()
   return {
     configured: !!s.zoteroUserId && !!s.zoteroApiKey,
-    lastSyncVersion: getMeta(syncKey()) ? parseInt(getMeta(syncKey())!) : null,
-    lastSyncAt: getMeta(lastSyncKey()) ?? getMeta('zotero.lastSyncAt')
+    lastSyncVersion: getMeta(syncKey(s)) ? parseInt(getMeta(syncKey(s))!) : null,
+    lastSyncAt: getMeta(lastSyncKey(s)) ?? getMeta('zotero.lastSyncAt')
   }
 }
 
 // ---------- HTTP ----------
 async function zotFetch(userId: string, apiKey: string, sub: string, params: URLSearchParams = new URLSearchParams()): Promise<{ json: unknown; headers: Headers }> {
-  const url = `${API}/users/${encodeURIComponent(userId)}/${sub}${params.has('?') ? '' : ''}`
+  const url = `${API}/users/${encodeURIComponent(userId)}/${sub}`
   const u = new URL(url)
   for (const [k, v] of params) u.searchParams.set(k, v)
   let attempt = 0
@@ -44,10 +45,12 @@ async function zotFetch(userId: string, apiKey: string, sub: string, params: URL
       headers: { 'Zotero-API-Version': API_VERSION, Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(30000)
     })
-    if (resp.status === 429 && attempt <= 5) {
-      // 限流退避（Mimir 经验）：优先 Retry-After，否则指数等待
-      const wait = parseInt(resp.headers.get('retry-after') ?? '', 10) || Math.min(30000, 1500 * 2 ** attempt)
-      await new Promise((r) => setTimeout(r, wait))
+    const retryAfter=resp.headers.get('retry-after')?.trim()??''
+    if ((resp.status===429||(resp.status===503&&retryAfter))&&attempt<=5) {
+      const delay=/^\d+$/.test(retryAfter)?Number(retryAfter)*1000:Date.parse(retryAfter)-Date.now()
+      const wait=Number.isFinite(delay)?Math.max(0,delay):Math.min(30000,1500*2**attempt)
+      if(wait>60000)throw new Error('Zotero 限流，请在 '+Math.ceil(wait/1000)+' 秒后重试')
+      await new Promise(resolve=>setTimeout(resolve,wait))
       continue
     }
     if (resp.status === 304) return { json: [], headers: resp.headers }
@@ -74,7 +77,8 @@ export async function verifyApi(userId: string, apiKey: string): Promise<{ ok: b
 // ---------- API 条目 → 内部形状 ----------
 interface ApiChild {
   key: string
-  data: { itemType: string; note?: string; annotationType?: string; annotationText?: string; annotationComment?: string; annotationPosition?: string; contentType?: string; linkMode?: string; filename?: string }
+  version?: number
+  data: { itemType: string; note?: string; tags?: Array<{tag:string}>; annotationType?: string; annotationText?: string; annotationComment?: string; annotationPosition?: string; contentType?: string; linkMode?: string; filename?: string }
 }
 interface ApiItem {
   key: string
@@ -114,6 +118,17 @@ function stripHtml(html: string): string {
     .trim()
 }
 
+async function readChildren(userId:string,apiKey:string,key:string):Promise<ApiChild[]> {
+  const children:ApiChild[]=[]
+  for(let start=0;;start+=100){
+    const response=await zotFetch(userId,apiKey,`items/${key}/children`,new URLSearchParams({limit:'100',start:String(start)}))
+    if(!Array.isArray(response.json))throw new Error('Zotero 子条目响应格式错误')
+    const page=response.json as ApiChild[]
+    children.push(...page)
+    if(page.length<100)return children
+  }
+}
+
 // 解析 annotationPosition 里的页码（JSON：{"pageIndex":0,"pageIndexes":[0]} → 用 pageIndex+1）
 function pageOf(pos: string | undefined): number | null {
   try {
@@ -139,29 +154,26 @@ export interface SyncResult {
   imported: number
   skipped: number
   updated?: number
+  preserved?: number
   failed: number
   version: number | null
-}
-
-const eqKey = (dirName: string, key: string): boolean => dirName.toLowerCase().endsWith(`-${key.toLowerCase()}`)
-function findDupAcrossDirs(libPapers: string, key: string): string | null {
-  try {
-    for (const cat of fs.readdirSync(libPapers)) {
-      const catDir = path.join(libPapers, cat)
-      if (!fs.statSync(catDir).isDirectory()) continue
-      for (const slug of fs.readdirSync(catDir)) {
-        if (eqKey(slug, key)) return path.join(catDir, slug)
-      }
-    }
-  } catch { /* ignore */ }
-  return null
 }
 
 function* chunk<T>(values: T[], size: number): Generator<T[]> {
   for (let i = 0; i < values.length; i += size) yield values.slice(i, i + size)
 }
 
-export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
+const runningSyncs=new Map<string,Promise<SyncResult>>()
+export function syncZotero(opts:SyncOptions):Promise<SyncResult> {
+  const identity=syncKey(getSettings())
+  const existing=runningSyncs.get(identity)
+  if(existing)return existing
+  const run=runZoteroSync(opts).finally(()=>runningSyncs.delete(identity))
+  runningSyncs.set(identity,run)
+  return run
+}
+
+async function runZoteroSync(opts: SyncOptions): Promise<SyncResult> {
   const s = getSettings()
   const userId = s.zoteroUserId?.trim()
   const apiKey = s.zoteroApiKey?.trim()
@@ -172,13 +184,19 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
   }
   const downloadPdf = opts.downloadPdf !== false
   const libPapers = path.join(s.libraryPath, 'papers')
+  const scope='user:'+userId
   fs.mkdirSync(libPapers, { recursive: true })
 
   // 1) 分类映射
   let collections: Array<{ key: string; data: { name: string } }> = []
   try {
-    const r = await zotFetch(userId, apiKey, 'collections', new URLSearchParams({ limit: '100' }))
-    collections = r.json as typeof collections
+    for(let start=0;;start+=100){
+      const r=await zotFetch(userId,apiKey,'collections',new URLSearchParams({limit:'100',start:String(start)}))
+      const collectionPage=r.json as typeof collections
+      if(!Array.isArray(collectionPage))throw new Error('Zotero 分类响应格式错误')
+      collections.push(...collectionPage)
+      if(collectionPage.length<100)break
+    }
   } catch (err) {
     res.error = String(err).slice(0, 200)
     return res
@@ -187,10 +205,14 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
 
   // 2) 顶层条目（增量/全量）
   const params = new URLSearchParams({ limit: '100', format: 'json', itemType: '-attachment' })
-  const since = opts.mode === 'incremental' ? getMeta(syncKey()) : null
+  const since = opts.mode === 'incremental' ? getMeta(syncKey(s)) : null
   if (since) params.set('since', since)
   let start = 0
   let version: number | null = null
+  const observeVersion=(headers:Headers):void=>{
+    const next=Number(headers.get('last-modified-version'))
+    if(Number.isInteger(next)&&next>0)version=version===null?next:Math.min(version,next)
+  }
   const items: ApiItem[] = []
   for (;;) {
     params.set('start', String(start))
@@ -204,7 +226,7 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
       res.error = String(err).slice(0, 200)
       return res
     }
-    version = parseInt(headers.get('last-modified-version') ?? '0', 10) || version
+    observeVersion(headers)
     items.push(...page)
     opts.onProgress?.({ done: items.length, total: Math.max(items.length, parseInt(headers.get('total-results') ?? '0', 10)), current: '拉取条目' })
     if (page.length < 100) break
@@ -213,7 +235,14 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
   // 增量同步时，新增/更新附件不一定改变父条目版本；单独拉取变更附件并补拉其父条目，
   // 否则“远端后来补 PDF”会被 since= 过滤，本地题录永远无法升级。
   const forcedPdfParents = new Set<string>()
+  const forcedNoteParents = new Set<string>()
   if (since) {
+    const nested=new Set<string>()
+    for(const item of items){
+      if(typeof item.data.parentItem!=='string')continue
+      if(item.data.itemType==='note')forcedNoteParents.add(item.data.parentItem)
+      if(item.data.itemType==='annotation')nested.add(item.data.parentItem)
+    }
     const attachmentParams = new URLSearchParams({ limit: '100', format: 'json', itemType: 'attachment', since })
     let attachmentStart = 0
     for (;;) {
@@ -222,7 +251,7 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
       try {
         const attachmentResponse = await zotFetch(userId, apiKey, 'items', attachmentParams)
         attachmentPage = attachmentResponse.json as ApiItem[]
-        version = parseInt(attachmentResponse.headers.get('last-modified-version') ?? '0', 10) || version
+        observeVersion(attachmentResponse.headers)
       } catch (err) {
         res.error = String(err).slice(0, 200)
         return res
@@ -234,19 +263,33 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
           attachment.data.itemType === 'attachment' &&
           attachment.data.contentType === 'application/pdf' &&
           attachment.data.linkMode === 'imported_file'
-        ) forcedPdfParents.add(parent)
+        ) {
+          forcedPdfParents.add(parent)
+          if(nested.delete(attachment.key))forcedNoteParents.add(parent)
+        }
       }
       if (attachmentPage.length < 100) break
       attachmentStart += 100
     }
-    for (const keys of [...chunk([...forcedPdfParents], 50)]) {
-      const parentParams = new URLSearchParams({ limit: '50', format: 'json', itemKeys: keys.join(',') })
+    for(const keys of chunk([...nested],50)){
+      try{
+        const requested=new Set(keys)
+        const response=await zotFetch(userId,apiKey,'items',new URLSearchParams({limit:'50',format:'json',itemKey:keys.join(',')}))
+        observeVersion(response.headers)
+        for(const attachment of response.json as ApiItem[]){
+          if(requested.has(attachment.key)&&attachment.data.itemType==='attachment'&&typeof attachment.data.parentItem==='string')forcedNoteParents.add(attachment.data.parentItem)
+        }
+      }catch(error){res.error=String(error).slice(0,200);return res}
+    }
+    for (const keys of chunk([...new Set([...forcedPdfParents,...forcedNoteParents])],50)) {
+      const requested=new Set(keys)
+      const parentParams = new URLSearchParams({ limit: '50', format: 'json', itemKey: keys.join(',') })
       try {
         const parentResponse = await zotFetch(userId, apiKey, 'items', parentParams)
         const parents = parentResponse.json as ApiItem[]
-        version = parseInt(parentResponse.headers.get('last-modified-version') ?? '0', 10) || version
+        observeVersion(parentResponse.headers)
         for (const parent of parents) {
-          if (parent.data.itemType !== 'attachment' && !items.some((item) => item.key === parent.key)) items.push(parent)
+          if (requested.has(parent.key)&&parent.data.itemType !== 'attachment' && !items.some((item) => item.key === parent.key)) items.push(parent)
         }
       } catch (err) {
         res.error = String(err).slice(0, 200)
@@ -254,7 +297,8 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
       }
     }
   }
-  res.fetched = items.length
+  const papers=items.filter(item=>!['attachment','note','annotation'].includes(item.data.itemType))
+  res.fetched = papers.length
 
   const upsertDir = (catName: string): string => {
     const dir = catName === 'inbox' ? path.join(libPapers, '99-inbox') : findCategoryDir(libPapers, catName)
@@ -263,43 +307,28 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
     return d
   }
 
-  // 3) 逐条落地
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i]
+  // 3) 逐条落地。只在有文献可写时读取工作区索引。
+  let bindingIndex: ReturnType<typeof indexZoteroBindings> | undefined
+  for (let i = 0; i < papers.length; i++) {
+    const it = papers[i]
     const title = (it.data.title || it.data.bookTitle || '').replace(/\s+/g, ' ').trim()
-    opts.onProgress?.({ done: i + 1, total: items.length, current: title })
+    opts.onProgress?.({ done: i + 1, total: papers.length, current: title })
     if (!title) continue
     try {
       const collectionsOf = (it.data.collections ?? []).map((k) => collName.get(k)).filter(Boolean) as string[]
       const catName = collectionsOf[0] || 'inbox'
-      const dir = upsertDir(catName)
-      const localName=fs.readdirSync(dir).find(d=>eqKey(d,it.key))
-      const existing=localName?path.join(dir,localName):findDupAcrossDirs(libPapers,it.key)
-      let isUpdate = false
-      let existingRecord = false
-      let remoteNewer = false
-      let inspectRecordPdf = false
-      if (existing) {
+      const bindings = bindingIndex ??= indexZoteroBindings(libPapers)
+      const binding = bindings.find(it.key,scope,{title,doi:it.data.DOI})
+      const existing = binding?.folder
+      const dir = existing?path.dirname(existing):upsertDir(catName)
+      const existingRecord = binding?.isRecord ?? false
+      if (binding) {
         // upsert：远端版本更新则重写 md。题录条目需要额外检查子附件，
         // 因为 Zotero 新增 PDF 附件不一定改变父条目 version。
-        try {
-          const mdFile=path.basename(paperFiles(path.join(existing,'paper.pdf')).md)
-          if (!mdFile) {
-            res.skipped++
-            continue
-          }
-          const raw = fs.readFileSync(path.join(existing, mdFile), 'utf8')
-          const mVer = raw.match(/^zotero-version:\s*(\d+)/m)
-          const localVer = mVer ? parseInt(mVer[1], 10) : 0
-          existingRecord = parseFrontmatter(raw).source_kind === 'record'
-          remoteNewer = (it.version ?? 0) > localVer
-          inspectRecordPdf = existingRecord && (opts.mode === 'full' || forcedPdfParents.has(it.key))
-          if (!remoteNewer && !inspectRecordPdf) {
-            res.skipped++
-            continue
-          }
-        } catch {
-          res.failed++
+        const remoteNewer = (it.version ?? 0) > binding.version
+        const inspectRecordPdf = existingRecord && (opts.mode === 'full' || forcedPdfParents.has(it.key))
+        if (!remoteNewer && !inspectRecordPdf && !forcedNoteParents.has(it.key) && opts.mode!=='full') {
+          res.skipped++
           continue
         }
       }
@@ -314,50 +343,42 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
       const abstract = stripHtml(it.data.abstractNote ?? '')
 
       // 3a) children：子笔记 + 标注 + 附件
-      let notes: string[] = []
-      let annotations: Array<{ page: number | null; text: string; comment: string }> = []
+      const notes: string[] = []
+      const annotations = new Map<string,{ page: number | null; text: string; comment: string }>()
       let pdfKey: string | null = null
-      let pdfName = 'paper.pdf'
       try {
-        // children 分页拉取（超 100 条标注/笔记时全量采集）
-        let children: ApiChild[] = []
-        let cStart = 0
-        for (;;) {
-          const cParams = new URLSearchParams({ limit: '100', start: String(cStart) })
-          const cr = await zotFetch(userId, apiKey, `items/${it.key}/children`, cParams)
-          const page = cr.json as ApiChild[]
-          children.push(...page)
-          if (page.length < 100) break
-          cStart += 100
-        }
-        const r = { json: children }
-        for (const ch of children) {
+        const children=await readChildren(userId,apiKey,it.key)
+        const take=(ch:ApiChild):void=>{
           const d = ch.data
-          if (d.itemType === 'note' && d.note) notes.push(stripHtml(d.note))
-          else if (d.itemType === 'annotation' && d.annotationType === 'highlight' && d.annotationText)
-            annotations.push({ page: pageOf(d.annotationPosition), text: stripHtml(d.annotationText), comment: stripHtml(d.annotationComment ?? '') })
-          else if (d.itemType === 'attachment' && d.contentType === 'application/pdf' && d.linkMode === 'imported_file') {
-            pdfKey = ch.key
-            if (d.filename) pdfName = d.filename
+          if(d.itemType==='note'&&d.note){
+            if(d.tags?.some(tag=>tag.tag==='CSPAPER-reading-'+it.key)){
+              let remembered:{hash?:string}={}
+              try{remembered=JSON.parse(getMeta('zotero.pushedNote:'+userId+':'+it.key)??'{}')}catch{}
+              if(remembered.hash===hashNote(d.note))return
+            }
+            notes.push(stripHtml(d.note))
+          }
+          if(d.itemType==='annotation'&&(d.annotationText||d.annotationComment))
+            annotations.set(ch.key,{page:pageOf(d.annotationPosition),text:stripHtml(d.annotationText??''),comment:stripHtml(d.annotationComment??'')})
+        }
+        for(const child of children){
+          take(child)
+          if(child.data.itemType==='attachment'&&child.data.contentType==='application/pdf'){
+            if(!pdfKey&&child.data.linkMode==='imported_file')pdfKey=child.key
+            for(const nested of await readChildren(userId,apiKey,child.key))take(nested)
           }
         }
       } catch(error) { throw new Error('Zotero 子条目未完整获取：'+String(error)) }
 
       // 全量检查题录或附件变更指向题录时，只有远端确实有 stored PDF 才算更新；
       // 没有原文的合法题录在全量重复同步时仍按 skipped 处理。
-      if (existing && !remoteNewer && inspectRecordPdf && !pdfKey) {
-        res.skipped++
-        continue
-      }
-      if (existing && (remoteNewer || (inspectRecordPdf && !!pdfKey))) {
-        isUpdate = true
-        res.updated = (res.updated ?? 0) + 1
-      }
 
       // 3b) 目录 + slug + 去重后落地
-      const slug=existing?path.basename(existing):`${year ?? 'nd'}-${it.key.toLowerCase()}`
+      const baseSlug=`${year ?? 'nd'}-${it.key.toLowerCase()}`
+      const slug=existing?path.basename(existing):fs.existsSync(path.join(dir,baseSlug))
+        ?baseSlug+'-'+createHash('sha256').update(scope).digest('hex').slice(0,8):baseSlug
       const dest = existing ?? path.join(dir, slug)
-      fs.mkdirSync(dest, { recursive: true })
+      if(!existing)fs.mkdirSync(dest, { recursive: true })
 
       // PDF：远端有 stored 附件且本地缺失/仍为题录时下载；已有真实原文不重复下载。
       const pdfPath = path.join(dest, 'paper.pdf')
@@ -391,34 +412,53 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
       }
 
       // 3c) md（含 doi 与「Zotero 标注」段）
-      const q = (v: string): string => v.replace(/"/g, "'")
-      const tagLine = tags.length ? `tags: [${tags.map((t) => q(t)).join(', ')}]` : 'tags: [status/unread]'
-      let md =
-        `---\ntitle: "${q(title)}"\nauthors: "${q(authors)}"\nyear: ${year ?? 'null'}\nvenue: "${q(venue)}"\nzotero: "${it.key}"\n` +
-        (doi ? `doi: "${q(doi)}"\n` : '') +
-        `zotero-version: ${it.version ?? 0}
-` +
-        `${tagLine}\nstatus: unread\n---\n\n# ${title}\n\n` +
-        `- **作者:** ${authors || '（作者见原文）'}\n- **发表:** ${venue || `${year ?? ''}（待核实）`}\n` +
-        (doi ? `- **DOI:** ${doi}\n` : '') +
-        `- **来源:** Zotero 云端同步（key: ${it.key}）\n`
-      if (abstract) md += `\n## 摘要\n\n${abstract}\n`
-      if (tags.length) md += `\n## Zotero 标签\n\n${tags.map((t2) => `- ${t2}`).join('\n')}\n`
-      for (const n of notes) md += `\n## Zotero 笔记\n\n${n}\n`
-      if (annotations.length)
-        md +=
-          `\n## Zotero 标注（${annotations.length}）\n\n` +
-          annotations.map((a) => `> ${a.page ? `（第 ${a.page} 页）` : ''}${a.text}${a.comment ? `\n\n备注：${a.comment}` : ''}`).join('\n\n') +
-          '\n'
       const doc=readPaperMarkdown(path.join(dest,'paper.pdf'),slug)
-      const localNotes=notesFromMarkdown(doc.raw)
-      if(localNotes) md=replaceMarkdownNotes(md,localNotes)
-      md=patchFrontmatter(md,{source_kind:hasPdf?'pdf':'record',doi,abstract,volume:it.data.volume??'',issue:it.data.issue??'',pages:it.data.pages??'',publisher:it.data.publisher??'',language:it.data.language??''})
+      if(existing&&!doc.raw)throw new Error('同步期间文献笔记已移动或清空，请重试')
+      const previousKey='zotero.pull:'+normalizePath(s.libraryPath)+':'+userId+':'+it.key
+      let previous:{fields?:Record<string,unknown>;digest?:string}={}
+      try{previous=JSON.parse(getMeta(previousKey)??'{}')}catch{}
+      const remoteFields={title,authors,year,venue,doi,abstract,tags,volume:it.data.volume??'',issue:it.data.issue??'',
+        pages:it.data.pages??'',publisher:it.data.publisher??'',language:it.data.language??''}
+      const localFields=parseFrontmatter(doc.raw)
+      const patch:Record<string,unknown>={'zotero-version':Math.max(Number(localFields['zotero-version'])||0,it.version??0),
+        zotero:it.key,'zotero-scope':scope,source_kind:hasPdf?'pdf':'record'}
+      if(!existing)patch.status='unread'
+      let preserved=false
+      for(const [field,value] of Object.entries(remoteFields)){
+        const local=localFields[field],before=previous.fields?.[field]
+        const label=(input:unknown)=>Array.isArray(input)?JSON.stringify(input):String(input??'').trim()
+        if(!existing||local===undefined||label(local)===label(before))patch[field]=value
+        else if(label(local)!==label(value))preserved=true
+      }
+      const startMarker='<!-- cspaper:zotero:start -->',endMarker='<!-- cspaper:zotero:end -->'
+      const section=[`## Zotero 来源：${title}`,doi?'DOI：'+doi:'',abstract?'### 摘要\n\n'+abstract:'',
+        tags.length?'### 标签\n\n'+tags.map(tag=>'- '+tag).join('\n'):'',notes.length?'### 笔记\n\n'+notes.join('\n\n'):'',
+        annotations.size?'### PDF 标注\n\n'+[...annotations.values()].map(a=>'> '+(a.page?'第 '+a.page+' 页 · ':'')+a.text+
+          (a.comment?'\n\n备注：'+a.comment:'')).join('\n\n'):''].filter(Boolean).join('\n\n')
+      const block=startMarker+'\n'+section+'\n'+endMarker
+      const digest=(value:string)=>createHash('sha256').update(value.replace(/\r\n/g,'\n')).digest('hex')
+      let md=doc.raw||'# '+title+'\n'
+      const start=md.indexOf(startMarker),end=md.indexOf(endMarker)
+      let savedDigest=previous.digest
+      if(start<0&&end<0){md=md.trimEnd()+'\n\n'+block+'\n';savedDigest=digest(block)}
+      else if(start>=0&&end>start&&digest(md.slice(start,end+endMarker.length))===previous.digest){
+        md=md.slice(0,start)+block+md.slice(end+endMarker.length);savedDigest=digest(block)
+      }else if(!md.includes(block))preserved=true
+      md=patchFrontmatter(md,patch)
+      const current=getSettings()
+      if(normalizePath(current.libraryPath)!==normalizePath(s.libraryPath)||current.zoteroUserId?.trim()!==userId)
+        throw new Error('工作区或 Zotero 账户已切换，停止同步')
+      if(existing&&md===doc.raw&&!downloadedPdf){
+        if(preserved)res.preserved=(res.preserved??0)+1
+        res.skipped++
+        continue
+      }
       if (downloadedPdf && existing) {
         // 远端后来补 PDF 时，不能直接覆盖本地占位页；操作日志保留替换前 PDF/Markdown 备份。
         const db = getDb()
         const digest = createHash('sha256').update(downloadedPdf).digest('hex')
-        const operationId = `zotero-sync-pdf-${it.key}-${it.version ?? 0}-${digest}`
+        const binding = createHash('sha256').update(scope+'\n'+normalizePath(pdfPath)).digest('hex').slice(0,16)
+        const operationId = `zotero-sync-pdf-${binding}-${it.key}-${it.version ?? 0}-${digest}`
         const operation = runFileOperation(db, {
           id: operationId,
           kind: 'zotero.sync_pdf',
@@ -429,8 +469,8 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
             { path: doc.path, content: md }
           ],
           commit: () => {
-            db.prepare(`UPDATE papers SET source_kind='pdf',source_stamp=NULL,file_mtime=?,file_size=?,indexed=0,pvec=NULL,missing_at=NULL WHERE slug=?`)
-              .run(Date.now(), downloadedPdf.length, slug)
+            db.prepare(`UPDATE papers SET source_kind='pdf',source_stamp=NULL,file_mtime=?,file_size=?,indexed=0,pvec=NULL,missing_at=NULL WHERE path=?`)
+              .run(Date.now(), downloadedPdf.length, pdfPath)
           }
         })
         if (operation.state === 'failed') throw new Error(operation.error || 'Zotero PDF 替换失败')
@@ -439,22 +479,32 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
         writeFilesAtomically([{ path: doc.path, content: md }])
       }
 
-      // 3d) CSL-JSON：API 的 item.data 本身就是 Zotero JSON，转成 CSL 兼容侧车（引文引擎优先用）
+      const merged = parseFrontmatter(md)
+      bindings.remember(dest, merged)
+      // 侧车使用合并后的元数据，引用与文献详情读取同一版本。
       try {
+        const field=(name:string)=>String(merged[name]??'')
+        const mergedYear=Number(merged.year)||null
+        const cslTypes:Record<string,string>={journalArticle:'article-journal',conferencePaper:'paper-conference',book:'book',
+          bookSection:'chapter',report:'report',thesis:'thesis',webpage:'webpage',preprint:'article'}
         const csl = {
           id: it.key,
-          type: String(it.data.itemType ?? 'journalArticle'),
-          title,
-          author: (it.data.creators ?? []).map((c) => (c.name ? { literal: c.name } : { family: c.lastName ?? '', given: c.firstName ?? '' })),
-          ...(year ? { issued: { 'date-parts': [[year]] } } : {}),
-          ...(venue ? { 'container-title': venue } : {}),
-          ...(doi ? { DOI: doi } : {}),
+          type: cslTypes[it.data.itemType]??'article-journal',
+          title:field('title')||title,
+          author: field('authors')===authors?(it.data.creators??[]).map(c=>c.name?{literal:c.name}:{family:c.lastName??'',given:c.firstName??''})
+            :field('authors').split(/[,;，；]/).map(name=>name.trim()).filter(Boolean).map(literal=>({literal})),
+          ...(mergedYear ? { issued: { 'date-parts': [[mergedYear]] } } : {}),
+          ...(field('venue') ? { 'container-title': field('venue') } : {}),
+          ...(field('doi') ? { DOI: field('doi') } : {}),
           ...(it.data.url ? { URL: it.data.url } : {}),
-          ...(abstract?{abstract}:{}),volume:it.data.volume,issue:it.data.issue,page:it.data.pages,publisher:it.data.publisher,language:it.data.language
+          abstract:field('abstract'),volume:field('volume'),issue:field('issue'),page:field('pages'),publisher:field('publisher'),language:field('language')
         }
         fs.writeFileSync(path.join(dest, `${slug}.csl.json`), JSON.stringify(csl, null, 2))
       } catch { /* 侧车失败不影响条目 */ }
 
+      setMeta(previousKey,JSON.stringify({fields:remoteFields,digest:savedDigest}))
+      if(preserved)res.preserved=(res.preserved??0)+1
+      if(existing)res.updated=(res.updated??0)+1
       res.imported++
     } catch (error) {
       res.failed++
@@ -463,9 +513,9 @@ export async function syncZotero(opts: SyncOptions): Promise<SyncResult> {
   }
 
   // 有失败项不推进增量游标：失败条目 version ≤ 新游标后 since= 增量永远漏拉
-  if (version && res.failed === 0) setMeta(syncKey(),String(version))
-  setMeta(lastSyncKey(), new Date().toLocaleString('zh-CN'))
-  await scanLibraryAsync(s.libraryPath)
+  await scanLibraryAsync(s.libraryPath,{fresh:true})
+  if (version && res.failed === 0) setMeta(syncKey(s),String(version))
+  setMeta(lastSyncKey(s), new Date().toLocaleString('zh-CN'))
   res.ok = res.failed === 0
   if(res.failed) res.error=`有 ${res.failed} 条文献未同步，已保留游标；${(res.errors ?? []).slice(0,3).join('；')}`
   res.version = version
@@ -477,53 +527,110 @@ export function zoteroDataDirHint(): string {
 }
 
 
-// ---------- 标注写回 Zotero（v0.15.2：本地高亮 → 远端 annotation 子条目） ----------
-// 找到论文对应的 Zotero 条目 key（目录名 -key 后缀约定），把未写回过的高亮逐条 POST。
-export async function pushHighlightsToZotero(paperId: number): Promise<{ pushed: number; itemKey: string | null }> {
-  const db = (await import('./db')).getDb()
-  const s = (await import('./db')).getSettings()
-  const userId = s.zoteroUserId ?? ''
-  const apiKey = s.zoteroApiKey ?? ''
-  if (!userId || !apiKey) throw new Error('未配置 Zotero 用户 ID / API Key')
-  const row = db.prepare('SELECT path, slug FROM papers WHERE id=?').get(paperId) as { path: string; slug: string } | undefined
-  if (!row) throw new Error('论文不存在')
-  const key = row.slug.match(/-([a-z0-9]{8})$/i)?.[1]
-  if (!key) throw new Error('该文献不是 Zotero 同步来源（目录名无 -key 后缀），无法写回')
-  // 已写回标记：tag=csl 写在 highlights.tag 列（写回过的存 zotero:<annotationKey>）
-  const hls = db.prepare("SELECT id, page, text, color FROM highlights WHERE paper_id=? AND (tag IS NULL OR tag='' OR tag NOT LIKE 'zotero:%') ORDER BY id").all(paperId) as Array<{
-    id: number
-    page: number | null
-    text: string
-    color: string | null
-  }>
-  let pushed = 0
-  const mark = db.prepare('UPDATE highlights SET tag=? WHERE id=?')
-  for (const h of hls) {
-    const body = {
-      itemType: 'annotation',
-      parentItem: key,
-      annotationType: 'highlight',
-      annotationText: h.text.slice(0, 2000),
-      annotationColor: h.color === 'blue' ? '#4285f4' : h.color === 'green' ? '#46c882' : h.color === 'red' ? '#eb5050' : '#ffd200',
-      annotationPageLabel: h.page != null ? String(h.page) : '',
-      tags: []
+export interface ZoteroPushResult {
+  status:'created'|'updated'|'unchanged'|'conflict'|'no_content'
+  pushed:number
+  itemKey:string
+  noteKey?:string
+  message:string
+}
+const pushes=new Set<string>()
+const zoteroItemKey=/^[A-Z0-9]{8}$/
+const htmlEscape=(value:string)=>value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!))
+const hashNote=(html:string)=>createHash('sha256').update(html.replace(/\r\n/g,'\n')).digest('hex')
+const sameText=(value:unknown)=>String(value??'').trim().replace(/\s+/g,' ').toLowerCase()
+const doiIdentity=(value:unknown)=>sameText(value).replace(/^https?:\/\/(?:dx\.)?doi\.org\//,'')
+
+async function writeReadingNote(userId:string,apiKey:string,subpath:string,body:unknown,options:{key?:string;version?:number;token?:string}):Promise<{key:string;note?:string}> {
+  const headers:Record<string,string>={'Zotero-API-Version':API_VERSION,'Zotero-API-Key':apiKey,'Content-Type':'application/json'}
+  if(options.version!==undefined)headers['If-Unmodified-Since-Version']=String(options.version)
+  if(options.token)headers['Zotero-Write-Token']=options.token
+  const response=await fetch(API+'/users/'+encodeURIComponent(userId)+'/'+subpath,{
+    method:options.key?'PATCH':'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(30000),redirect:'error'
+  })
+  if(response.status===409||response.status===412)throw new Error('Zotero 笔记刚被修改，请重新读取后再决定')
+  if(response.status===403||response.status===401)throw new Error('请配置具有 Zotero 文献库写入权限的 API Key')
+  if(!response.ok)throw new Error('Zotero 未保存阅读笔记（HTTP '+response.status+'）')
+  if(options.key){
+    const version=response.headers.get('last-modified-version')
+    if(version){
+      try{
+        const current=(await zotFetch(userId,apiKey,subpath)).json as ApiChild
+        if(current.key===options.key&&String(current.version)===version)return {key:options.key,note:current.data.note}
+      }catch{ /* The write succeeded. Fall back to comparing the submitted HTML. */ }
     }
-    try {
-      const resp = await fetch(`${API}/users/${encodeURIComponent(userId)}/items`, {
-        method: 'POST',
-        headers: { 'Zotero-API-Version': API_VERSION, Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify([body]),
-        signal: AbortSignal.timeout(30_000)
-      })
-      if (!resp.ok) continue
-      const j = (await resp.json()) as { success?: Record<string, string>; successKeys?: string[] }
-      const newKey = j.success?.['0'] ?? j.successKeys?.[0]
-      mark.run(newKey ? `zotero:${newKey}` : 'zotero:sent', h.id)
-      pushed++
-      await new Promise((r) => setTimeout(r, 200)) // 限速
-    } catch {
-      break // 网络问题中止剩余（下次续传）
-    }
+    return {key:options.key}
   }
-  return { pushed, itemKey: key }
+  const result=await response.json() as {successful?:Record<string,{key?:string;data?:{key?:string;note?:string}}> ;success?:Record<string,string>;failed?:Record<string,{code?:number}>}
+  const created=result.successful?.['0']?.key??result.successful?.['0']?.data?.key??result.success?.['0']
+  if(!created||!zoteroItemKey.test(created)){
+    const failure=result.failed?.['0']?.code
+    throw new Error(failure?'Zotero 拒绝创建笔记（'+failure+'）':'尚未确认 Zotero 已保存笔记，可重新检查后重试')
+  }
+  return {key:created,note:result.successful?.['0']?.data?.note}
+}
+
+/** Export one ordinary Zotero child note, preserving local annotations and manually edited remote notes. */
+export async function pushHighlightsToZotero(paperId:number):Promise<ZoteroPushResult> {
+  const db=getDb(),settings=getSettings()
+  const userId=settings.zoteroUserId?.trim(),apiKey=settings.zoteroApiKey?.trim()
+  if(!userId||!apiKey)throw new Error('请先在「设置 → Zotero 同步」配置用户 ID 和有写入权限的 API Key')
+  const row=db.prepare('SELECT id,path,slug,title,doi FROM active_papers WHERE id=?').get(paperId) as {id:number;path:string;slug:string;title:string;doi:string|null}|undefined
+  if(!row)throw new Error('当前工作区找不到这篇文献')
+  const local=readPaperMarkdown(row.path,row.slug)
+  const metadata=parseFrontmatter(local.raw)
+  const key=String(metadata.zotero??'').trim().toUpperCase()
+  const scope=String(metadata['zotero-scope']??'')
+  if(!zoteroItemKey.test(key))throw new Error('这篇文献没有关联 Zotero 条目，可以先导出 RIS 题录')
+  if(scope&&scope.startsWith('group:'))throw new Error('这篇文献属于 Zotero 群组库，当前支持个人库写回')
+  if(scope&&scope.startsWith('user:')&&scope!=='user:'+userId)throw new Error('这篇文献关联了另一 Zotero 账号')
+  const token=userId+':'+key
+  if(pushes.has(token))throw new Error('该文献正在写回 Zotero')
+  pushes.add(token)
+  try{
+    const notes=notesFromMarkdown(local.raw)
+    const marks=db.prepare("SELECT page,text,COALESCE(comment,'') AS comment FROM highlights WHERE paper_id=? AND trim(text)<>'' ORDER BY page,id").all(row.id) as Array<{page:number;text:string;comment:string}>
+    if(!notes&&!marks.length)return {status:'no_content',pushed:0,itemKey:key,message:'这篇文献没有可写回的笔记或标注'}
+    const parent=(await zotFetch(userId,apiKey,'items/'+key)).json as ApiItem
+    const remoteDoi=doiIdentity(parent.data?.DOI),localDoi=doiIdentity(row.doi??metadata.doi)
+    if(parent.key!==key||!parent.data||['note','annotation','attachment'].includes(parent.data.itemType)
+        ||(scope!=='user:'+userId&&(remoteDoi&&localDoi?remoteDoi!==localDoi:sameText(parent.data.title)!==sameText(row.title)))){
+      throw new Error('Zotero 中的目标条目与本地记录不匹配，请核对账号和条目')
+    }
+    const marker='CSPAPER-reading-'+key
+    const children=await readChildren(userId,apiKey,key)
+    const matches=children.filter(item=>item.data?.itemType==='note'&&item.data.tags?.some(tag=>tag.tag===marker))
+    const conflict=(message:string,noteKey?:string):ZoteroPushResult=>({status:'conflict',pushed:0,itemKey:key,noteKey,message})
+    if(matches.length>1)return conflict('Zotero 中有多份同源阅读笔记，请人工选定后再写回')
+    const found=matches[0]
+    const attachment=children.find(child=>child.data?.itemType==='attachment'&&child.data.contentType==='application/pdf'&&zoteroItemKey.test(child.key))
+    let html='<div data-schema-version="9"><h1>CSPAPER 阅读笔记</h1><p>'+htmlEscape(row.title)+'</p>'
+    if(notes)html+='<h2>笔记</h2><p>'+htmlEscape(notes).replace(/\r?\n/g,'<br>')+'</p>'
+    if(marks.length)html+='<h2>摘录</h2>'+marks.map(mark=>{
+      const page=Number.isInteger(mark.page)&&mark.page>0?'第 '+mark.page+' 页':'摘录'
+      const link=attachment&&mark.page>0?'<a href="zotero://open-pdf/library/items/'+attachment.key+'?page='+mark.page+'">'+page+'</a>':page
+      return '<p><strong>'+link+'</strong> '+htmlEscape(mark.text)+'</p>'+(mark.comment?'<p>备注：'+htmlEscape(mark.comment)+'</p>':'')
+    }).join('')
+    html+='</div>'
+    const nextHash=hashNote(html),stateKey='zotero.pushedNote:'+token
+    const currentHash=found&&hashNote(found.data.note??'')
+    let previous:{key?:string;hash?:string;sourceHash?:string}={}
+    try{previous=JSON.parse(getMeta(stateKey)??'{}')}catch{}
+    if(found&&(currentHash===nextHash||(found.key===previous.key&&currentHash===previous.hash&&nextHash===previous.sourceHash))){
+      setMeta(stateKey,JSON.stringify({key:found.key,hash:currentHash,sourceHash:nextHash}))
+      return {status:'unchanged',pushed:0,itemKey:key,noteKey:found.key,message:'Zotero 已有相同的阅读笔记'}
+    }
+    if(found&&(found.key!==previous.key||currentHash!==previous.hash||!Number.isInteger(found.version))){
+      return conflict('远端阅读笔记已更改，保留 Zotero 内容与本地记录',found.key)
+    }
+    if(!found&&previous.key)return conflict('已写回的 Zotero 笔记被删除或离开该条目，请在 Zotero 核对')
+    if(normalizePath(getSettings().libraryPath)!==normalizePath(settings.libraryPath)||(getSettings().zoteroUserId??'').trim()!==userId)
+      throw new Error('工作区或 Zotero 账户已切换，请重试')
+    const saved=found
+      ?await writeReadingNote(userId,apiKey,'items/'+found.key,{note:html},{key:found.key,version:found.version})
+      :await writeReadingNote(userId,apiKey,'items',[{itemType:'note',parentItem:key,note:html,tags:[{tag:marker}]}],
+        {token:createHash('sha256').update(token+':'+nextHash).digest('hex').slice(0,32)})
+    setMeta(stateKey,JSON.stringify({key:saved.key,hash:hashNote(saved.note??html),sourceHash:nextHash}))
+    return {status:found?'updated':'created',pushed:marks.length,itemKey:key,noteKey:saved.key,message:found?'Zotero 阅读笔记已更新':'已在 Zotero 创建阅读笔记'}
+  }finally{pushes.delete(token)}
 }

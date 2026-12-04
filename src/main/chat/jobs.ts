@@ -2,6 +2,7 @@
 // 统一模型绑定、统一取消与超时、事件落库；会话以 entry='work' + mode='ask' 记录（与 Work 任务的 act 会话区分），不进入对话列表。
 import crypto from 'node:crypto'
 import type { ModelBindingSnapshot } from '../../shared/models'
+import { apiFormatOf } from '../../shared/settings-models'
 import type { PromptMessage } from '../models/provider'
 import { isTerminalRunStatus } from '../../shared/chat'
 import type { ChatProvider } from './provider'
@@ -13,6 +14,7 @@ import { getDb, getSettings } from '../db'
 import { snapshotModelBinding } from '../model-config'
 
 export type ModelJobKind='deep_reading'|'comparison_cells'|'synthesis'|'metadata'|'references'|'agent_plan'|'field'|'report'
+const DEEPSEEK_FLASH_ANALYSIS_TOKENS = 16000
 export interface ModelJobOptions {
   kind:ModelJobKind
   title:string
@@ -34,6 +36,15 @@ export function jobModelBinding(settings=getSettings()):ModelBindingSnapshot {
   throw new Error('尚未配置可用的模型服务：请到「设置 → 模型服务」选择配置与模型')
 }
 
+export function modelBindingForJob(kind: ModelJobKind, binding: ModelBindingSnapshot): ModelBindingSnapshot {
+  if ((kind === 'comparison_cells' || kind === 'deep_reading') && binding.maxOutputTokens === undefined &&
+    /^deepseek-(?:v4-)?flash$/i.test(binding.model) && apiFormatOf(binding) === 'anthropic-messages') {
+    // The Anthropic SDK otherwise gives this model a 4096-token fallback, including reasoning.
+    return { ...binding, maxOutputTokens: DEEPSEEK_FLASH_ANALYSIS_TOKENS }
+  }
+  return binding
+}
+
 interface JobServices { repository:ChatRepository;provider:ChatProvider;bus:ChatEventBus }
 let shared:JobServices|null=null
 /** Share the chat event bus so job progress reaches the same subscribers as chat runs. */
@@ -49,7 +60,7 @@ function services():JobServices {
 export async function* streamModelJob(messages:PromptMessage[],options:ModelJobOptions):AsyncGenerator<string> {
   const {repository,provider,bus}=services()
   const settings=getSettings()
-  const modelBinding=options.modelBinding??jobModelBinding(settings)
+  const modelBinding=modelBindingForJob(options.kind,options.modelBinding??jobModelBinding(settings))
   const workspaceId=options.workspaceId??repository.ensureWorkspace(settings.libraryPath).id
   const conversation=repository.createConversation({workspaceId,title:'后台：'+options.title.slice(0,176),mode:'ask',entry:'work'})
   const text=[...messages].reverse().find(message=>message.role==='user')?.content??options.title

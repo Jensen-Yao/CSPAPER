@@ -22,13 +22,27 @@ export function registerExtraIpc(ctx: { send: (ev: string, p: unknown) => void }
 import { keywordGraph, authorGraph, topicClusters } from '../insight'
 import { wordsByYear, authorsTop, readHeatmap } from '../stats'
 import { fetchModelList } from '../llm'
+import { loadCitationGraph } from '../citation-network'
 
 export function registerKnowledgeIpc(): void {
+  const graphRequests = new Map<number, AbortController>()
+  ipcMain.handle('graph:citations', async (event, input?: { paperId?: number; scan?: boolean; online?: boolean }) => {
+    const senderId = event.sender.id
+    graphRequests.get(senderId)?.abort(new Error('已停止之前的图谱请求'))
+    const request = new AbortController()
+    graphRequests.set(senderId, request)
+    try {
+      return await loadCitationGraph(Number(input?.paperId), { scan: input?.scan === true, online: input?.online === true, signal: request.signal })
+    } finally {
+      if (graphRequests.get(senderId) === request) graphRequests.delete(senderId)
+    }
+  })
+  ipcMain.handle('graph:cancel', event => graphRequests.get(event.sender.id)?.abort(new Error('已停止扫描，保留已读取的条目')))
   ipcMain.handle('graph:keywords', (_e, category?: string) => keywordGraph(category || undefined))
   ipcMain.handle('graph:authors', (_e, category?: string) => authorGraph(category || undefined))
   ipcMain.handle('graph:topics', (_e, category?: string) => topicClusters(category || undefined))
   ipcMain.handle('stats:extra', () => ({ wordsByYear: wordsByYear(10), authorsTop: authorsTop(15), heatmap: readHeatmap() }))
   ipcMain.handle('stats:weekly', () => weeklyReport())
   ipcMain.handle('papers:enrich-meta', (_e, limit?: number) => enrichMeta(limit ?? 50))
-  ipcMain.handle('models:fetch', (_e, apiBase: string, apiKey: string) => fetchModelList(apiBase, apiKey))
+  ipcMain.handle('models:fetch', (_e, apiBase: string, apiKey: string,apiFormat?:import('../../shared/settings-models').ApiFormat) => fetchModelList(apiBase, apiKey,apiFormat))
 }

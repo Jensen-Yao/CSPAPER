@@ -11,27 +11,28 @@ import { webEnabled } from '../net'
 export interface RetrievalRequest { query:string;workspaceId:string;paperIds?:number[];paperId?:number;category?:string;refs?:ContextRef[];limit?:number;runId:string;signal?:AbortSignal }
 
 type ActivePaper = {id:number;slug:string;title:string;authors:string;year:number|null;venue:string;doi:string|null;abstract:string|null;summary:string|null;path:string;library_root:string;source_kind:'pdf'|'record'}
-function activePaper(paperId:number):ActivePaper|undefined {
-  return getDb().prepare('SELECT id,slug,title,authors,year,venue,doi,abstract,summary,path,library_root,source_kind FROM active_papers WHERE id=?').get(paperId) as ActivePaper|undefined
+function activePaper(workspaceId:string,paperId:number):ActivePaper|undefined {
+  return getDb().prepare('SELECT id,slug,title,authors,year,venue,doi,abstract,summary,path,library_root,source_kind FROM papers WHERE library_root=(SELECT normalized_root FROM workspaces WHERE id=?) AND deleted_at IS NULL AND missing_at IS NULL AND id=?').get(workspaceId,paperId) as ActivePaper|undefined
 }
 
 /** Exact platform objects must not be erased into ordinary vector-only retrieval. */
 export function explicitContextSources(request:RetrievalRequest):Source[] {
   const sources:Source[]=[]
   for(const ref of request.refs??[]) {
+    if(ref.workspaceId!==request.workspaceId)continue
     if(ref.kind==='selection') {
-      const paper=activePaper(ref.paperId)
+      const paper=activePaper(request.workspaceId,ref.paperId)
       if(!paper)continue
       sources.push({id:newSourceId(),runId:request.runId,kind:'paper_selection',workspaceId:request.workspaceId,paperId:paper.id,title:paper.title,documentVersion:ref.documentVersion,locator:{page:ref.page,uri:`cspaper://paper/${paper.slug}?page=${ref.page}`,anchor:'selection'},snippet:ref.text,status:'available',createdAt:new Date().toISOString()})
     } else if(ref.kind==='note') {
       try {
         if(ref.paperId) {
-          const notePaper=activePaper(ref.paperId),note=readPaperNote(request.workspaceId,ref.paperId)
+          const notePaper=activePaper(request.workspaceId,ref.paperId),note=readPaperNote(request.workspaceId,ref.paperId)
           if(notePaper)sources.push({id:newSourceId(),runId:request.runId,kind:'note',workspaceId:request.workspaceId,paperId:ref.paperId,title:`笔记：${note.title}`,documentVersion:note.version,locator:{uri:`cspaper://paper/${notePaper.slug}?anchor=notes`,anchor:'notes'},snippet:note.text.slice(0,12000),status:'available',createdAt:new Date().toISOString()})
         } else {
           const match=/^standalone-(\d+)$/.exec(ref.noteId)
           if(!match)throw new Error('独立笔记 ID 无效')
-          const note=getDb().prepare('SELECT id,title,body_md,updated_at FROM standalone_notes WHERE id=?').get(Number(match[1])) as {id:number;title:string;body_md:string;updated_at:string}|undefined
+          const note=getDb().prepare('SELECT id,title,body_md,updated_at FROM standalone_notes WHERE id=? AND library_root=(SELECT normalized_root FROM workspaces WHERE id=?)').get(Number(match[1]),request.workspaceId) as {id:number;title:string;body_md:string;updated_at:string}|undefined
           if(!note)throw new Error('独立笔记不存在')
           sources.push({id:newSourceId(),runId:request.runId,kind:'note',workspaceId:request.workspaceId,title:note.title,documentVersion:`standalone:${note.id}:${note.updated_at}`,locator:{uri:`cspaper://note/${note.id}`,anchor:'standalone-notes'},snippet:note.body_md.slice(0,12000),status:'available',createdAt:new Date().toISOString()})
         }
@@ -124,7 +125,7 @@ export async function retrieveSources(request:RetrievalRequest):Promise<Source[]
   request.signal?.throwIfAborted()
   const limit=request.limit??12
   let chunks:RetrievedChunk[]=[]
-  try {chunks=await hybridSearch(request.query.slice(0,500),request.paperId,limit,request.category,request.signal)}catch(error){if((error as Error)?.name==='AbortError'||(error as Error)?.name==='TimeoutError')throw error}
+  try {chunks=await hybridSearch(request.query.slice(0,500),request.paperId,limit,request.category,request.signal,request.workspaceId)}catch(error){if((error as Error)?.name==='AbortError'||(error as Error)?.name==='TimeoutError')throw error}
   const allowed=request.paperIds?new Set(request.paperIds):null
   const sources:Source[]=[]
   for(const source of explicitContextSources(request))if(sources.length<limit)sources.push(source)
@@ -133,7 +134,7 @@ export async function retrieveSources(request:RetrievalRequest):Promise<Source[]
   const chunkCount=getDb().prepare('SELECT COUNT(*) AS n FROM chunks WHERE paper_id=?')
   // Full-text mode: exactly one paper in focus → the paper itself enters the context page by page.
   const focusIds=request.paperId?[request.paperId]:[...new Set(explicitPaperIds)]
-  const focusPaper=focusIds.length===1?activePaper(focusIds[0]):undefined
+  const focusPaper=focusIds.length===1?activePaper(request.workspaceId,focusIds[0]):undefined
   let fullText:Source[]|null=null
   if(focusPaper&&focusPaper.source_kind!=='record') {
     try {fullText=await paperPageSources(focusPaper,request)}catch(error){if((error as Error)?.name==='AbortError'||(error as Error)?.name==='TimeoutError')throw error;fullText=null}
@@ -146,7 +147,7 @@ export async function retrieveSources(request:RetrievalRequest):Promise<Source[]
     for(const chunk of chunks) {
       if(sources.length>=limit+fullText.length||extra>=4)break
       if(covered.has(chunk.page))continue
-      const paper=activePaper(chunk.paperId)
+      const paper=activePaper(request.workspaceId,chunk.paperId)
       if(!paper||paper.id!==focusPaper!.id)continue
       sources.push({id:newSourceId(),runId:request.runId,kind:'chunk',workspaceId:request.workspaceId,paperId:paper.id,title:paper.title,documentVersion:documentVersion(paper.path),locator:{page:chunk.page,uri:`cspaper://paper/${paper.slug}?page=${chunk.page}`},snippet:chunk.snippet,status:'available',createdAt:new Date().toISOString()})
       extra++
@@ -156,7 +157,7 @@ export async function retrieveSources(request:RetrievalRequest):Promise<Source[]
   }
   for(const paperId of new Set(explicitPaperIds)) {
     if(sources.length>=limit)break
-    const paper=activePaper(paperId)
+    const paper=activePaper(request.workspaceId,paperId)
     if(!paper)continue
     const hasChunks=(chunkCount.get(paperId) as {n:number}).n>0
     if(paper.source_kind==='record'||!hasChunks) {
@@ -171,7 +172,7 @@ export async function retrieveSources(request:RetrievalRequest):Promise<Source[]
   for(const chunk of chunks) {
     if(request.paperId&&chunk.paperId!==request.paperId) continue
     if(allowed&&!allowed.has(chunk.paperId)) continue
-    const paper=activePaper(chunk.paperId)
+    const paper=activePaper(request.workspaceId,chunk.paperId)
     if(!paper) continue
     sources.push({id:newSourceId(),runId:request.runId,kind:'chunk',workspaceId:request.workspaceId,paperId:paper.id,title:paper.title,documentVersion:documentVersion(paper.path),locator:{page:chunk.page,uri:`cspaper://paper/${paper.slug}?page=${chunk.page}`},snippet:chunk.snippet,status:'available',createdAt:new Date().toISOString()})
     collectionFallbackDone.add(chunk.paperId)
@@ -181,7 +182,7 @@ export async function retrieveSources(request:RetrievalRequest):Promise<Source[]
   // Keep its members visible as bounded metadata/page-one sources instead of silently erasing them.
   for(const paperId of collectionPaperIds) {
     if(sources.length>=limit||collectionFallbackDone.has(paperId))continue
-    const paper=activePaper(paperId)
+    const paper=activePaper(request.workspaceId,paperId)
     if(!paper)continue
     const hasChunks=(chunkCount.get(paperId) as {n:number}).n>0
     if(hasChunks)continue

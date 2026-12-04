@@ -1,9 +1,12 @@
+import { DockLayout } from './DockLayout'
+import ResizeHandle from './ResizeHandle'
 // 科研智能体工作台（v0.12）：布局逐项对标 ZCode ——
 // 左栏（新建任务/搜索/自动化/技能/插件 · MCP + 相对时间历史 + 底部用户区），
 // 中央文档流（用户消息气泡 + 「已工作 X 分 X 秒」折叠条 + 可展开工具行 + 悬浮回底 + 右下操作排），
 // 底部合成器（＋模板 / 权限 / 模型 / 深度 / 发送·停止，执行中输入自动排队）。
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Paper, ProviderProfile } from './types'
+import { modelBindingOptions } from '../../shared/settings-models'
 import type { Message, RunEvent } from '../../shared/chat'
 import * as Icon from './Icon'
 import BrandIcon from './BrandIcon'
@@ -13,6 +16,7 @@ import { TOOL_LABEL, toolLabel } from './features/chat/RunPanel'
 import { summarizeTaskTitle } from '../../shared/title'
 import { friendlyRunError, needsSettings } from './features/chat/errors'
 import './wb.css'
+import './work-today.css'
 import ContextPicker from './features/chat/ContextPicker'
 import TaskChatWorkspace from './features/chat/TaskChatWorkspace'
 import { conversationStore } from './features/chat/conversation-store'
@@ -24,9 +28,9 @@ import McpPane from './work/McpPane'
 import { relTime } from './work/defs'
 import type { SkillChoice } from './work/defs'
 import ProjectsPane from './ProjectsPane'
-import { OPEN_PROJECTS_EVENT, OPEN_WORK_CONVERSATION_EVENT, TASKS_CHANGED_EVENT, notifyTasksChanged } from './workspace-actions'
+import { WORKSPACE_ACTION, type WorkspaceAction, type WorkspaceChatSelection, OPEN_PROJECTS_EVENT, OPEN_WORK_CONVERSATION_EVENT, TASKS_CHANGED_EVENT, notifyTasksChanged } from './workspace-actions'
 import { taskInputOf, type ResearchTask } from '../../shared/projects'
-import type { CalendarEvent, FocusSummary } from '../../shared/calendar'
+import type { CalendarEvent } from '../../shared/calendar'
 
 interface PlanStep {
   tool: string
@@ -64,6 +68,7 @@ interface TaskFull extends TaskSummary {
 }
 
 interface Props {
+  sessionKey:string
   visible: boolean
   papers: Paper[]
   models: string[]
@@ -147,9 +152,30 @@ function dateGroupOf(createdAt: string): string {
   if (d.getTime() >= startToday - 7 * day) return '近 7 天'
   return '更早'
 }
-export default function WorkbenchView({ visible, papers, models, profiles, onOpenPaper, onOpenCompare, onOpenNotes, onOpenSettings, activePaperId }: Props): JSX.Element | null {
-  const [nav, setNav] = useState<'today' | 'projects' | 'tasks' | 'skills' | 'auto' | 'mcp' | 'calendar'>('today')
-  const [focusProjectId, setFocusProjectId] = useState<number | null>(null)
+type WorkNav = 'today'|'projects'|'tasks'|'skills'|'auto'|'mcp'|'calendar'
+interface WorkSession {
+  nav?:WorkNav; project?:number; taskId?:number; conversation?:string
+  goal?:string; papers?:number[]; selections?:WorkspaceChatSelection[]; focusProject?:number
+}
+
+export default function WorkbenchView({ sessionKey, visible, papers, models, profiles, onOpenPaper, onOpenCompare, onOpenNotes, onOpenSettings, activePaperId }: Props): JSX.Element | null {
+  const workWidthKey=sessionKey+':sidebar-width'
+  const [workWidth,setWorkWidth]=useState(()=>Number(localStorage.getItem(workWidthKey))||0)
+  useEffect(()=>{
+    const reset=()=>{setWorkWidth(0);localStorage.removeItem(workWidthKey)}
+    window.addEventListener('cspaper:layout-reset',reset)
+    return ()=>window.removeEventListener('cspaper:layout-reset',reset)
+  },[workWidthKey])
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [saved] = useState<WorkSession>(() => {
+    try { return JSON.parse(localStorage.getItem(sessionKey) || '{}') || {} } catch { return {} }
+  })
+  const [nav, setNav] = useState<WorkNav>(saved.nav ?? 'today')
+  const [draftProject,setDraftProject] = useState(saved.project ?? 0)
+  const [draftTask,setDraftTask] = useState(saved.taskId ?? 0)
+  const [selections,setSelections] = useState<WorkspaceChatSelection[]>(saved.selections ?? [])
+  const [projects,setProjects] = useState<import('../../shared/projects').ResearchProject[]>([])
+  const [focusProjectId, setFocusProjectId] = useState<number | null>(saved.focusProject ?? null)
   const [tasks, setTasks] = useState<TaskSummary[]>([])
   const [selId, setSelId] = useState<string | null>(null)
   const [task, setTask] = useState<TaskFull | null>(null)
@@ -165,10 +191,10 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
       return {id:details.run!.id,text}
     })
   },[chatState.views[task?.conversationId??''],task?.conversationId])
-  const [selectedPaperIds,setSelectedPaperIds]=useState<number[]>([])
+  const [selectedPaperIds,setSelectedPaperIds]=useState<number[]>(saved.papers ?? [])
   const [skills,setSkills]=useState<SkillChoice[]>([])
   const [selectedSkills,setSelectedSkills]=useState<Array<Pick<SkillChoice,'name'|'source'>>>([])
-  const [goal, setGoal] = useState('')
+  const [goal, setGoal] = useState(saved.goal ?? '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [editPlan, setEditPlan] = useState<PlanStep[] | null>(null)
@@ -178,8 +204,8 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
   const [taskView, setTaskView] = useState<'recent' | 'project' | 'status'>(() => (localStorage.getItem('wb.taskView') as 'recent' | 'project' | 'status') || 'recent')
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'attention' | 'done' | 'failed'>('all')
   const [pins, setPins] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('wb.pins') ?? '[]') as string[] } catch { return [] } })
-  const [projectTasks, setProjectTasks] = useState<Array<{ id: number; title: string; status: string; dueDate: string | null; conversationId: string | null; projectName: string }>>([])
-  const loadProjectTasks = (): void => { void window.api.tasksList().then(setProjectTasks).catch(() => setProjectTasks([])) }
+  const [projectTasks, setProjectTasks] = useState<ResearchTask[]>([])
+  const loadProjectTasks = (): void => { void window.api.projectsList().then(setProjects).catch(e=>setErr(String(e))); void window.api.tasksList().then(setProjectTasks).catch(() => setProjectTasks([])) }
   useEffect(() => { loadProjectTasks(); const refresh = (): void => loadProjectTasks(); window.addEventListener(TASKS_CHANGED_EVENT, refresh); return () => window.removeEventListener(TASKS_CHANGED_EVENT, refresh) }, [])
   const togglePin = (id: string): void => { setPins((current) => { const next = current.includes(id) ? current.filter((x) => x !== id) : [id, ...current]; localStorage.setItem('wb.pins', JSON.stringify(next)); return next }) }
   const renameTask = async (id: string, current: string): Promise<void> => { const title = await dialog.prompt({ title: '重命名任务', defaultValue: current }); if (title?.trim()) { await chatStore.renameConversation(id, title.trim()); await chatStore.refreshConversations() } }
@@ -194,12 +220,13 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
     for (const c of visibleConversations) { const name = projectTasks.find((t) => t.conversationId === c.id)?.projectName ?? '未归类'; groups.set(name, [...(groups.get(name) ?? []), c]) }
     return [...groups.entries()]
   }, [visibleConversations, projectTasks])
-  const todayDue = useMemo(() => projectTasks.filter((t) => t.status !== 'done' && t.dueDate && t.dueDate <= new Date().toISOString().slice(0, 10)), [projectTasks])
+  const todayDue = useMemo(() => projectTasks.filter((t) => t.status !== 'done' && t.dueDate && t.dueDate <= localDayText(new Date())), [projectTasks])
   const [queue, setQueue] = useState<string[]>([])
   const queueRef = useRef<string[]>([])
   const [perm, setPerm] = useState<'auto' | 'confirm' | 'readonly'>(() => { const saved = localStorage.getItem('wb.perm'); return saved === 'confirm' || saved === 'readonly' ? saved : 'auto' })
   const [thinking, setThinking] = useState<string>('default')
   const [levels, setLevels] = useState<string[]>([])
+  const [agentProfileId,setAgentProfileId]=useState('')
   const [agentModel, setAgentModel] = useState<string>('')
   const [pop, setPop] = useState<'' | 'tpl' | 'model' | 'effort' | 'perm' | 'skill' | 'attach'>('')
   // @ 引用：输入 @关键词 时弹出文献选择，选中后转为上下文对象
@@ -311,6 +338,28 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
     setEditPlan(null)
   }
   const loadChatTask=async(conversationId:string):Promise<void>=>{await chatStore.selectConversation(conversationId);applyChatTask(conversationId)}
+  const selectedConversation = useRef(saved.conversation ?? null)
+  const openConversation = async (id:string):Promise<void> => {
+    setNav('tasks')
+    selectedConversation.current=id
+    const linked=projectTasks.find(t=>t.conversationId===id)
+    setDraftTask(linked?.id??0);setDraftProject(linked?.projectId??0)
+    setSelectedPaperIds([]);setSelections([]);setGoal('')
+    await loadChatTask(id)
+  }
+  useEffect(()=>{
+    if (saved.conversation) void window.api.chat.getConversation(saved.conversation).then(c=>c?loadChatTask(c.id):undefined).catch(e=>setErr(String(e)))
+  }, [])
+  useEffect(()=>{
+    localStorage.setItem(sessionKey,JSON.stringify({nav,goal,project:draftProject,taskId:draftTask,
+      conversation:selId ?? selectedConversation.current,papers:selectedPaperIds,selections,focusProject:focusProjectId}))
+  },[sessionKey,nav,goal,draftProject,draftTask,selId,selectedPaperIds,selections,focusProjectId])
+  const newDraft = ():void => {
+    selectedConversation.current=null
+    setSelId(null); setTask(null); setDraftProject(0); setDraftTask(0)
+    setSelectedPaperIds([]); setSelections([]); setGoal(''); setNav('tasks')
+    setTimeout(()=>inputRef.current?.focus(),30)
+  }
   type ApiEvent = Parameters<Parameters<typeof window.api.onAgentEvent>[0]>[0]['event']
   const loadTask = (id: string, ev?: ApiEvent): void => {
     // 流式增量：同 sid 的 text 事件直接原地改本地状态（不重新拉全量，保证流式手感）
@@ -349,12 +398,14 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
     void window.api
       .getSettings()
       .then((s) => {
-        const st = s as { agentModel?: string; agentGoal?: string; thinkingLevel?: string; model?: string; profiles?: Array<{ models: string[]; modelCaps?: Record<string, { reasoningLevels: string[] }> }> }
-        if (st.agentModel) setAgentModel(st.agentModel)
+        const st = s as { agentModelBindingId?:string; modelBindingId?:string; agentModel?: string; agentGoal?: string; thinkingLevel?: string; model?: string; profiles?: Array<{ models: string[]; modelCaps?: Record<string, { reasoningLevels: string[] }> }> }
+        const profileId=(st.agentModelBindingId??st.modelBindingId??'').split(':')[0]
+        setAgentProfileId(profileId)
+        if (st.agentModel||st.model) setAgentModel(st.agentModel||st.model||'')
         if (st.thinkingLevel && st.thinkingLevel !== 'off') setThinking(st.thinkingLevel)
         // 所选模型自带的推理等级档（如 gpt-5: low/high/max）——有则 pill 直接展示这些词
         const cur = st.agentModel || st.model || ''
-        const pf = (st.profiles ?? []).find((x) => x.models.includes(cur))
+        const pf = profiles.find(p=>p.id===profileId&&p.models.includes(cur))??profiles.find(p=>p.models.includes(cur))
         const preset = cur ? presetCaps(cur) : undefined
         setLevels(pf?.modelCaps?.[cur]?.reasoningLevels ?? preset?.reasoningLevels ?? [])
         setGoalLong(st.agentGoal ?? '')
@@ -415,13 +466,27 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
       setBusy(true);setErr('');setErrNeedsSettings(false)
       try {
         await goalSaveRef.current
-        const activeProfile=profiles.find(profile=>profile.models.includes(agentModel||models[0]||''))
+        const activeProfile=profiles.find(profile=>profile.id===agentProfileId&&profile.models.includes(agentModel||models[0]||''))??profiles.find(profile=>profile.models.includes(agentModel||models[0]||''))
         const workspace=await window.api.chat.workspace()
+        if (sessionKey !== 'cspaper:paper-session:' + workspace.workspaceId + ':work') throw new Error('文库已切换，请返回任务所属文库')
         const conversation=(task?.conversationId?await window.api.chat.getConversation(task.conversationId):null)??await window.api.chat.createConversation({title:g.slice(0,120),mode:'act',entry:'work'})
         const model=agentModel||models[0]||''
-        const submitted=await chatStore.send({conversationId:conversation.id,clientMessageId:'work-'+crypto.randomUUID(),parentMessageId:conversation.activeLeafMessageId,text:g,context:selectedPaperIds.map(paperId=>({kind:'paper' as const,workspaceId:workspace.workspaceId,paperId})),skills:selectedSkills,mode:'act',promptKind:options?.planOnly?'plan':'ask',permission:options?.planOnly?'readonly':options?.permission??perm,modelBindingId:`${activeProfile?.id??'profile-1'}:${model}`,reasoning:thinking})
+        if(draftProject) {
+          const existing = draftTask ? (await window.api.tasksList(draftProject)).find(t=>t.id===draftTask) : null
+          if(draftTask && !existing)throw new Error('项目任务已移动或删除，请重新选择')
+          const input = existing ? taskInputOf(existing) : {projectId:draftProject,title:g.slice(0,240),notes:'',status:'todo' as const,priority:'medium' as const,dueDate:null,paperId:selectedPaperIds[0]??null}
+          await window.api.projectPapersAdd(draftProject,selectedPaperIds)
+          const linked=await window.api.tasksSave({...input,conversationId:conversation.id},existing?.id)
+          setDraftTask(linked.id); notifyTasksChanged()
+        }
+        const context:import('../../shared/context').ContextRef[] = [
+          ...selectedPaperIds.map(paperId=>({kind:'paper' as const,workspaceId:workspace.workspaceId,paperId})),
+          ...selections.map(ref=>({...ref,kind:'selection' as const,workspaceId:workspace.workspaceId}))
+        ]
+        const submitted=await chatStore.send({conversationId:conversation.id,clientMessageId:'work-'+crypto.randomUUID(),parentMessageId:conversation.activeLeafMessageId,text:g,context,skills:selectedSkills,mode:'act',promptKind:options?.planOnly?'plan':'ask',permission:options?.planOnly?'readonly':options?.permission??perm,modelBindingId:`${activeProfile?.id??'profile-1'}:${model}`,reasoning:thinking})
         setNav('tasks');await loadChatTask(conversation.id);refreshChatConversations()
         if(!submitted?.run?.id)setErr('统一任务启动失败')
+        else setGoal(current=>current.trim()===g?'':current)
       } catch(error){setErr(friendlyRunError({message:String(error).replace(/^Error:\s*/,'')}));setErrNeedsSettings(needsSettings({message:String(error)}))}
       finally{setBusy(false)}
     })()
@@ -528,11 +593,24 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
     }
     const onConversation = (event: Event): void => {
       const conversationId = (event as CustomEvent<{ conversationId?: string }>).detail?.conversationId
-      if (conversationId) void loadChatTaskRef.current(conversationId)
+      if (conversationId) { setNav('tasks'); void loadChatTaskRef.current(conversationId) }
     }
+    const onCalendar=():void=>setNav('calendar')
+    const onDraft=(event:Event):void=>{
+      const action=(event as CustomEvent<WorkspaceAction>).detail
+      if(action.kind!=='work-draft')return
+      selectedConversation.current=null
+      setNav('tasks'); setSelId(null); setTask(null); setDraftTask(0)
+      if (taskRef.current) {setSelectedPaperIds([]);setSelections([]);setGoal('');setDraftProject(0)}
+      setSelectedPaperIds(ids=>[...new Set([...ids,...action.paperIds])])
+      setSelections(previous=>[...new Map([...previous,...action.selections??[]].map(ref=>[JSON.stringify(ref),ref])).values()])
+      setTimeout(()=>inputRef.current?.focus(),30)
+    }
+    window.addEventListener('cspaper:open-calendar',onCalendar)
+    window.addEventListener(WORKSPACE_ACTION,onDraft)
     window.addEventListener(OPEN_PROJECTS_EVENT, onProjects)
     window.addEventListener(OPEN_WORK_CONVERSATION_EVENT, onConversation)
-    return () => { window.removeEventListener(OPEN_PROJECTS_EVENT, onProjects); window.removeEventListener(OPEN_WORK_CONVERSATION_EVENT, onConversation) }
+    return () => { window.removeEventListener('cspaper:open-calendar',onCalendar); window.removeEventListener(WORKSPACE_ACTION,onDraft); window.removeEventListener(OPEN_PROJECTS_EVENT, onProjects); window.removeEventListener(OPEN_WORK_CONVERSATION_EVENT, onConversation) }
   }, [])
 
   const submit = (): void => {
@@ -543,7 +621,6 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
       setPop('')
       return
     }
-    setGoal('')
     setPop('')
     if(task?.status==='running'&&!task.conversationId){
       queueRef.current=[...queueRef.current,g];setQueue(queueRef.current)
@@ -713,57 +790,60 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
     flash('输入框已聚焦，可直接继续追问')
   }
 
-  if (!visible) return null
+  // The shell hides this pane while Paper is active, preserving review scroll and selection.
 
   return (
-    <div className="wb-host">
+    <DockLayout group="work-shell" className="wb-host" paired divider={sidebarCollapsed?null:<ResizeHandle id="work-navigation" label="Work 侧栏宽度" width={workWidth||(window.innerWidth<=1180?184:264)} min={158} max={420} defaultWidth={264} storageKey={workWidthKey} edge="right" onWidthChange={setWorkWidth}/>}>
       {/* ---------- 左栏（ZCode 式） ---------- */}
-      <div className="wb-side">
+      <aside data-panel="navigation" data-label="Work 导航" style={workWidth&&!sidebarCollapsed?{width:workWidth}:undefined} className={sidebarCollapsed ? 'wb-side wb-side-collapsed' : 'wb-side'} aria-label="Work 侧栏">
         <div className="wb-brand">
           <BrandIcon className="brand-icon-sm wb-brand-mark" />
           <span className="wb-brand-name">CSPAPER</span>
+          <button className="wb-icon-btn wb-side-toggle" type="button"
+            title={sidebarCollapsed ? '展开 Work 侧栏' : '收起 Work 侧栏'}
+            aria-pressed={sidebarCollapsed} onClick={() => setSidebarCollapsed(value => !value)}><Icon.Sidebar size={16} /></button>
         </div>
-        <nav className="wb-nav">
+        <nav className="wb-nav" aria-label="Work 导航">
           <button
             className="wb-nav-item"
-            onClick={() => {
-              setSelId(null)
-              setTask(null)
-              setNav('tasks')
-              setTimeout(() => inputRef.current?.focus(), 30)
-            }}
+            title="新建任务"
+            onClick={newDraft}
           >
             <span className="wb-nav-icon">{<Icon.Plus />}</span>
             <span className="wb-nav-label">新建任务</span>
             <span className="wb-nav-hint">Ctrl+N</span>
           </button>
-          <button className={`wb-nav-item ${searchOpen ? 'on' : ''}`} onClick={() => setSearchOpen((v) => !v)}>
+          <button className={`wb-nav-item ${searchOpen ? 'on' : ''}`} title="搜索任务" onClick={() => {
+            setSidebarCollapsed(false)
+            if (!searchOpen || sidebarCollapsed || nav !== 'tasks') { setNav('tasks'); setSearchOpen(true) }
+            else setSearchOpen(false)
+          }}>
             <span className="wb-nav-icon">{<Icon.Search />}</span>
             <span className="wb-nav-label">搜索</span>
           </button>
-          <button className={`wb-nav-item ${nav === 'today' ? 'on' : ''}`} onClick={() => setNav('today')}>
+          <button className={`wb-nav-item ${nav === 'today' ? 'on' : ''}`} title="今日" aria-current={nav === 'today' ? 'page' : undefined} onClick={() => setNav('today')}>
             <span className="wb-nav-icon"><Icon.Calendar /></span><span className="wb-nav-label">今日</span>
           </button>
-          <button className={`wb-nav-item ${nav === 'projects' ? 'on' : ''}`} onClick={() => setNav('projects')}>
+          <button className={`wb-nav-item ${nav === 'projects' ? 'on' : ''}`} title="项目" aria-current={nav === 'projects' ? 'page' : undefined} onClick={() => setNav('projects')}>
             <span className="wb-nav-icon">{<Icon.Folder />}</span><span className="wb-nav-label">项目</span>
           </button>
-          <button className={`wb-nav-item ${nav === 'auto' ? 'on' : ''}`} onClick={() => setNav('auto')}>
+          <button className={`wb-nav-item ${nav === 'auto' ? 'on' : ''}`} title="自动化" aria-current={nav === 'auto' ? 'page' : undefined} onClick={() => setNav('auto')}>
             <span className="wb-nav-icon">{<Icon.Clock />}</span>
             <span className="wb-nav-label">自动化</span>
           </button>
-          <button className={`wb-nav-item ${nav === 'skills' ? 'on' : ''}`} onClick={() => setNav('skills')}>
+          <button className={`wb-nav-item ${nav === 'skills' ? 'on' : ''}`} title="技能" aria-current={nav === 'skills' ? 'page' : undefined} onClick={() => setNav('skills')}>
             <span className="wb-nav-icon">{<Icon.Target />}</span>
             <span className="wb-nav-label">技能</span>
           </button>
-          <button className={`wb-nav-item ${nav === 'calendar' ? 'on' : ''}`} onClick={() => setNav('calendar')}>
+          <button className={`wb-nav-item ${nav === 'calendar' ? 'on' : ''}`} title="科研日历" aria-current={nav === 'calendar' ? 'page' : undefined} onClick={() => setNav('calendar')}>
             <span className="wb-nav-icon"><Icon.Calendar /></span><span className="wb-nav-label">科研日历</span>
           </button>
-          <button className={`wb-nav-item ${nav === 'mcp' ? 'on' : ''}`} onClick={() => setNav('mcp')}>
+          <button className={`wb-nav-item ${nav === 'mcp' ? 'on' : ''}`} title="插件 · MCP" aria-current={nav === 'mcp' ? 'page' : undefined} onClick={() => setNav('mcp')}>
             <span className="wb-nav-icon">{<Icon.Grid />}</span>
             <span className="wb-nav-label">插件 · MCP</span>
           </button>
         </nav>
-        {searchOpen && (
+        {searchOpen && !sidebarCollapsed && (
           <div className="wb-side-search">
             <input
               autoFocus
@@ -786,7 +866,7 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
                {list.map(conversation=>(
                  <div key={conversation.id} className={`wb-hist-row ${selId===conversation.id?'on':''} ${pins.includes(conversation.id)?'pinned':''}`} data-conversation-id={conversation.id}>
                    <button className="wb-row-action pin" aria-label={`置顶任务：${conversation.title||'科研任务'}`} title={pins.includes(conversation.id)?'取消置顶':'置顶'} aria-pressed={pins.includes(conversation.id)} onClick={()=>togglePin(conversation.id)}><Icon.Pin size={11}/></button>
-                   <button className="wb-hist" title={conversation.title} onClick={()=>void loadChatTask(conversation.id)}>
+                   <button className="wb-hist" title={conversation.title} onClick={()=>void openConversation(conversation.id)}>
                      {chatState.views[conversation.id]?.run && !['completed','failed','partial','cancelled','interrupted'].includes(chatState.views[conversation.id].run!.status) && <span className={`wb-hist-dot ${chatState.views[conversation.id].run!.status==='awaiting_approval'?'awaiting-confirm':'running'}`} />}
                      <span className="wb-hist-goal ellipsis">{conversation.title||'科研任务'}</span>
                      <span className="wb-hist-time">{relTime(conversation.createdAt)}</span>
@@ -835,17 +915,17 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
             </button>
           </div>
         </div>
-      </div>
+      </aside>
 
       {/* ---------- 中央 ---------- */}
-      <div className="wb-center">
+      <div data-panel="execution" data-label="研究工作区" className="wb-center">
         {nav !== 'tasks' ? (
           <div className="wb-pane-full">
             {nav === 'skills' && <SkillsPane skills={skills} selected={selectedSkills} onToggle={toggleSkill} onRefresh={refreshSkills} onUse={()=>{setNav('tasks');setTimeout(()=>inputRef.current?.focus(),30)}} />}
-            {nav === 'projects' && <ProjectsPane papers={papers} focusProjectId={focusProjectId} onOpenPaper={onOpenPaper} onDraftTask={item => { setNav('tasks'); setFocusProjectId(null); if (item.conversationId) void loadChatTask(item.conversationId); else { setSelId(null); setTask(null) } setGoal(`请协助处理项目任务「${item.title}」。${item.notes ? ' 说明：' + item.notes : ''}${item.dueDate ? ' 截止：' + item.dueDate : ''}`); setTimeout(() => inputRef.current?.focus(), 30) }} />}
+            {nav === 'projects' && <ProjectsPane papers={papers} focusProjectId={focusProjectId} onSelectProject={setFocusProjectId} onOpenPaper={onOpenPaper} onDraftTask={item => { newDraft(); setDraftProject(item.projectId); setDraftTask(item.id); setSelectedPaperIds(item.paperId?[item.paperId]:[]); if (item.conversationId) void loadChatTask(item.conversationId); else { setSelId(null); setTask(null) } setGoal(`请协助处理项目任务「${item.title}」。${item.notes ? ' 说明：' + item.notes : ''}${item.dueDate ? ' 截止：' + item.dueDate : ''}`); setTimeout(() => inputRef.current?.focus(), 30) }} />}
             {nav === 'auto' && <AutoPane />}
             {nav === 'mcp' && <McpPane />}
-            {nav === 'today' && <TodayPane papers={papers} conversations={chatConversations.map(conversation=>({id:conversation.id,title:conversation.title,updatedAt:conversation.updatedAt}))} onOpenPaper={onOpenPaper} onOpenCalendar={()=>setNav('calendar')} onNewTask={()=>{setNav('tasks');setSelId(null);setTask(null);setTimeout(()=>inputRef.current?.focus(),30)}} onStartTask={item=>{setNav('tasks');if(item.conversationId)void loadChatTask(item.conversationId);else{setSelId(null);setTask(null)}setGoal(`请协助处理这条科研日程：${item.title}。日期：${item.occurrenceDate}。${item.notes?' 补充说明：'+item.notes:''}`);setTimeout(()=>inputRef.current?.focus(),30)}} onOpenProjects={projectId=>{setFocusProjectId(projectId??null);setNav('projects')}} />}
+            {nav === 'today' && <TodayPane onConversation={id=>void openConversation(id)} onOpenCalendar={()=>setNav('calendar')} onNewTask={newDraft} onStartTask={item=>{setNav('tasks');if(item.conversationId)void loadChatTask(item.conversationId);else{setSelId(null);setTask(null)}setGoal(`请协助处理这条科研日程：${item.title}。日期：${item.occurrenceDate}。${item.notes?' 补充说明：'+item.notes:''}`);setTimeout(()=>inputRef.current?.focus(),30)}} onOpenProjects={projectId=>{setFocusProjectId(projectId??null);setNav('projects')}} />}
             {nav === 'calendar' && <CalendarPane conversationId={task?.conversationId??null} onOpenConversation={id=>{setNav('tasks');void loadChatTask(id)}} onStartTask={item=>{setNav('tasks');if(item.conversationId)void loadChatTask(item.conversationId);else{setSelId(null);setTask(null)}setGoal(`请协助处理这条科研日程：${item.title}。日期：${item.date}。${item.notes?' 补充说明：'+item.notes:''}`);setTimeout(()=>inputRef.current?.focus(),30)}}/>}
           </div>
         ) : task ? (
@@ -1065,15 +1145,16 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
         ) : (
           <div className="wb-center-empty">
             <div className="wb-hero">
-              <div className="wb-hero-text">今天要研究什么？</div>
-              <div className="wb-hero-sub">库内 {papers.length} 篇文献 · 描述目标，智能体自动检索、精读、写综述</div>
+              <h1 className="wb-hero-text">新建研究任务</h1>
+              <div className="wb-hero-sub">描述目标，再选择需要的文献或研究项目。</div>
               {goalLong && <div className="wb-hero-goal"><Icon.Target size={12} /> 研究目标（作为任务背景）：{goalLong}</div>}
               <div className="wb-suggest">
                 {chatConversations[0]&&<button className="wb-suggest-card" onClick={()=>void loadChatTask(chatConversations[0].id)}><b><Icon.History size={12}/> 继续上次</b><span className="ellipsis">{chatConversations[0].title}</span></button>}
                 {skills.length>0&&<button className="wb-suggest-card" onClick={()=>{refreshSkills();setPop('skill')}}><b><Icon.Target size={12}/> 常用技能</b><span className="ellipsis">{skills.slice(0,3).map(s=>s.name).join(' · ')}</span></button>}
                 {todayDue.length>0&&<button className="wb-suggest-card" onClick={()=>setNav('projects')}><b><Icon.Calendar size={12}/> 今天到期 · {todayDue.length}</b><span className="ellipsis">{todayDue[0].title}</span></button>}
                 {activePaperId&&<button className="wb-suggest-card" onClick={()=>{setSelectedPaperIds(ids=>ids.includes(activePaperId)?ids:[...ids,activePaperId]);inputRef.current?.focus()}}><b><Icon.Doc size={12}/> 带入正在阅读的文献</b><span className="ellipsis">{papers.find(p=>p.id===activePaperId)?.title}</span></button>}
-              </div>
+              </div>
+
             </div>
           </div>
         )}
@@ -1105,6 +1186,7 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
               )}
             </div>
           )}
+          {selections.map((selection,index)=><div className="wb-draft-quote" key={index}><span>第 {selection.page} 页 · {papers.find(p=>p.id===selection.paperId)?.title}</span><q>{selection.text}</q><button className="wb-mini" onClick={()=>setSelections(items=>items.filter((_,i)=>i!==index))}>移除</button></div>)}
           {notice && <div className="wb-notice">{notice}</div>}
           {isCommandInput(goal) && !goal.includes(' ') && filterSlash(goal).length > 0 && (
             <div className="wb-slash">
@@ -1199,6 +1281,7 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
                   <button type="button" className="wb-pop-item" onClick={()=>setPop('tpl')}><b>模板</b><span>带参数的任务骨架</span></button>
                 </div></>}
               </div>
+              <label className="wb-project-choice">项目 <select aria-label="任务所属项目" value={draftProject} disabled={!!draftTask} onChange={e=>setDraftProject(Number(e.target.value))}><option value={0}>独立任务</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
               <ContextPicker papers={papers} selected={selectedPaperIds} onChange={setSelectedPaperIds}/>
               <span className={`wb-ctx-meter ${contextChars>100000?'over':''}`} title="本任务上下文估算（按页数估算正文，全文模式另有 48k 字预算）"><i style={{ width: `${Math.min(100, Math.round(contextChars / 1000))}%` }}/> ≈ {Math.round(contextChars / 1000)}k</span>
               <div className="wb-pop-wrap wb-skill-wrap">
@@ -1284,26 +1367,15 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
                     <div className="wb-pop-mask" onClick={() => setPop('')} />
                     <div className="wb-pop wb-pop-up">
                       {models.length === 0 && <div className="wb-pop-item dim">请在设置里配置模型</div>}
-                      {models.map((m) => (
-                        <button
-                          key={m}
-                          className="wb-pop-item"
-                          onClick={() => {
-                            // 只影响本次任务，不改全局设置
-                            setAgentModel(m)
-                            // 切模型后推理档位词来自新模型（预置库兜底）
-                            void window.api.getSettings().then((s0) => {
-                              const st = s0 as { profiles?: Array<{ models: string[]; modelCaps?: Record<string, { reasoningLevels: string[] }> }> }
-                              const pf = (st.profiles ?? []).find((x) => x.models.includes(m))
-                              setLevels(pf?.modelCaps?.[m]?.reasoningLevels ?? presetCaps(m)?.reasoningLevels ?? [])
-                            })
-                            setPop('')
-                          }}
-                        >
-                          <b>
-                            {(agentModel || models[0]) === m ? '✓ ' : ''}
-                            {m}
-                          </b>
+                      {modelBindingOptions(profiles).map(option=>(
+                        <button key={option.id} className="wb-pop-item" title={option.label} onClick={()=>{
+                          setAgentModel(option.model);setAgentProfileId(option.profileId)
+                          const profile=profiles.find(item=>item.id===option.profileId)
+                          setLevels(profile?.modelCaps?.[option.model]?.reasoningLevels??presetCaps(option.model)?.reasoningLevels??[])
+                          setPop('')
+                        }}>
+                          <b>{agentModel===option.model&&agentProfileId===option.profileId?'✓ ':''}{option.model}</b>
+                          <small>{option.provider}</small>
                         </button>
                       ))}
                     </div>
@@ -1369,26 +1441,30 @@ export default function WorkbenchView({ visible, papers, models, profiles, onOpe
           </div>
         </div>
       </div>
-    </div>
+    </DockLayout>
   )
 }
 
 // ---------- 今日科研台 ----------
-function TodayPane({papers,conversations,onOpenPaper,onOpenCalendar,onStartTask,onNewTask,onOpenProjects}:{papers:Paper[];conversations:Array<{id:string;title:string;updatedAt:string}>;onOpenPaper:(paper:Paper)=>void;onOpenCalendar:()=>void;onStartTask:(item:CalendarEvent)=>void;onNewTask:()=>void;onOpenProjects:(projectId?:number)=>void}): JSX.Element {
-  const today=localDayText(new Date()),until=localDayText(new Date(Date.now()+30*86400000))
+function TodayPane({onConversation,onOpenCalendar,onStartTask,onNewTask,onOpenProjects}:{onConversation:(id:string)=>void;onOpenCalendar:()=>void;onStartTask:(item:CalendarEvent)=>void;onNewTask:()=>void;onOpenProjects:(projectId?:number)=>void}): JSX.Element {
+  const now=new Date(),today=localDayText(now),until=localDayText(new Date(now.getFullYear(),now.getMonth(),now.getDate()+30))
+  const [recoveries,setRecoveries]=useState<Awaited<ReturnType<typeof window.api.recoveryItems>>>([])
+  const recoveryDialog=useDialog()
+  const [projectDeadlines,setProjectDeadlines]=useState<import('../../shared/projects').ResearchProject[]>([])
   const [events,setEvents]=useState<CalendarEvent[]>([])
-  const [focus,setFocus]=useState<FocusSummary|null>(null)
+  const [runs,setRuns]=useState<Awaited<ReturnType<typeof window.api.workRuns>>>([])
   const [loading,setLoading]=useState(true),[error,setError]=useState('')
   useEffect(()=>{
-    let cancelled=false
-    void Promise.all([window.api.calendarList(today,until),window.api.focusSummary(today)])
-      .then(([items,summary])=>{if(!cancelled){setEvents(items);setFocus(summary)}})
-      .catch(error=>{if(!cancelled)setError(String(error))})
-      .finally(()=>{if(!cancelled)setLoading(false)})
-    return()=>{cancelled=true}
+    let active=true
+    const refresh=()=>void Promise.all([window.api.calendarList(today,until),window.api.workRuns(),window.api.projectsList(),window.api.recoveryItems()])
+      .then(([items,states,allProjects,unresolved])=>{if(active){setRecoveries(unresolved);setProjectDeadlines(allProjects.filter(p=>p.status!=='done'&&p.dueDate&&p.dueDate<=until));setEvents(items);setRuns(states);setError('')}})
+      .catch(e=>{if(active)setError(String(e))}).finally(()=>{if(active)setLoading(false)})
+    refresh()
+    const timer=window.setInterval(refresh,5000)
+    return()=>{active=false;window.clearInterval(timer)}
   },[today,until])
-  const [dueTasks,setDueTasks]=useState<ResearchTask[]>([]),[taskBusy,setTaskBusy]=useState(false)
-  const refreshTasks=():void=>{void window.api.tasksList().then(rows=>setDueTasks(rows.filter(item=>!!item.dueDate&&item.dueDate<=today&&item.status!=='done').sort((a,b)=>(a.dueDate??'').localeCompare(b.dueDate??'')).slice(0,6))).catch(()=>{})}
+  const [tasks,setTasks]=useState<ResearchTask[]>([]),[taskBusy,setTaskBusy]=useState(false)
+  const refreshTasks=():void=>{void window.api.tasksList().then(rows=>setTasks(rows.filter(item=>item.status!=='done'))).catch(()=>{})}
   useEffect(()=>{refreshTasks();window.addEventListener(TASKS_CHANGED_EVENT,refreshTasks);return()=>window.removeEventListener(TASKS_CHANGED_EVENT,refreshTasks)},[today])
   const [taskDone,setTaskDone]=useState('')
   const completeTask=(item:ResearchTask):void=>{
@@ -1401,51 +1477,86 @@ function TodayPane({papers,conversations,onOpenPaper,onOpenCalendar,onStartTask,
       .finally(()=>setTaskBusy(false))
   }
   const todayItems=events.filter(item=>item.occurrenceDate===today)
+  const dueTasks=tasks.filter(item=>item.dueDate&&item.dueDate<=until).sort((a,b)=>(a.dueDate??'').localeCompare(b.dueDate??''))
+  const todayDueTasks=dueTasks.filter(item=>item.dueDate!<=today)
+  const upcomingTasks=dueTasks.filter(item=>item.dueDate!>today).slice(0,5)
   const deadlines=events.filter(item=>item.kind==='deadline'&&item.occurrenceDate>=today).slice(0,5)
-  const overdueCount=dueTasks.filter(item=>(item.dueDate??'')<today).length
-  const readingPapers=papers.filter(paper=>paper.source_kind==='pdf').sort((a,b)=>(b.opened_at?Date.parse(b.opened_at):0)-(a.opened_at?Date.parse(a.opened_at):0)).slice(0,4)
-  const activeConversations=[...conversations].sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt)).slice(0,5)
+  const attention=runs.filter(r=>['awaiting_approval','partial','interrupted','failed'].includes(r.status))
+  const running=runs.filter(r=>['queued','preparing','generating','executing_tools'].includes(r.status))
+  const statusText:Record<string,string>={awaiting_approval:'等待确认',partial:'部分完成',failed:'失败',interrupted:'执行中断',queued:'排队中',preparing:'准备中',generating:'生成中',executing_tools:'执行中'}
   const kindLabels:Record<CalendarEvent['kind'],string>={task:'任务',deadline:'截止',meeting:'会议',milestone:'里程碑'}
+  const review=attention.find(item=>item.status==='awaiting_approval')??attention[0]
+  const nextTask=review?undefined:todayDueTasks[0]??tasks.find(item=>item.status==='doing')
+  const activeRun=review??(nextTask?undefined:running[0])
+  const recentRuns=runs.filter(run=>!attention.includes(run)&&!running.includes(run)).slice(0,5)
+  const openTask=(item:ResearchTask):void=>{if(item.conversationId)onConversation(item.conversationId);else onOpenProjects(item.projectId)}
+  const taskMeta=(item:ResearchTask):string=>[item.projectName,item.dueDate?(item.dueDate<today?'已逾期 · ':'')+'截止 '+item.dueDate:'进行中'].join(' · ')
+  const upcoming=[
+    ...projectDeadlines.map(project=>({key:'project-'+project.id,date:project.dueDate!,title:project.name,context:'项目截止',action:'打开项目',open:()=>onOpenProjects(project.id)})),
+    ...upcomingTasks.map(item=>({key:'task-'+item.id,date:item.dueDate!,title:item.title,context:item.projectName,action:'打开任务',open:()=>openTask(item)})),
+    ...deadlines.map(item=>({key:`event-${item.id}-${item.occurrenceDate}`,date:item.occurrenceDate,title:item.title,context:'日历截止',action:'打开日历',open:onOpenCalendar}))
+  ].sort((a,b)=>a.date.localeCompare(b.date))
+  const nextDeadline=activeRun||nextTask?undefined:upcoming[0]
+  const laterTasks=[...todayDueTasks,...tasks.filter(item=>item.status==='doing'&&!todayDueTasks.includes(item))].filter(item=>item.id!==nextTask?.id)
+  const weekday=new Intl.DateTimeFormat('zh-CN',{weekday:'long'}).format(now)
+  const dateParts=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'short'}).format(now)
+  const progressGroups=[{title:'待我处理',items:attention,empty:'没有等待审阅的运行'},{title:'正在运行',items:running,empty:'当前没有运行中的任务'}]
+  const taskActions=(item:ResearchTask):JSX.Element=><div className="wb-today-row-actions">
+    <button title={item.conversationId?'打开关联运行':'打开对应项目'} onClick={()=>openTask(item)}>打开</button>
+    <button disabled={taskBusy} onClick={()=>completeTask(item)}>完成</button>
+  </div>
+
   return <div className="wb-pane-full wb-today">
-    <header className="wb-today-head">
-      <div><small>{today}</small><h1>今日科研</h1></div>
-      <div><button className="wb-run" onClick={onNewTask}><Icon.Plus size={14}/>新建任务</button><button className="wb-mini" onClick={onOpenCalendar}>打开日历</button></div>
-    </header>
+    <div className="work-day-inner">
+      <header className="wb-today-head">
+        <div className="work-day-heading"><h1>今日</h1><time dateTime={today}>{dateParts}{now.getDate()}日 · {weekday}</time></div>
+        <div><button className="rh-btn" onClick={onOpenCalendar}><Icon.Calendar size={15}/> 打开日历</button><button className="rh-primary" onClick={onNewTask}><Icon.Plus size={15}/> 新建任务</button></div>
+      </header>
     {loading?<p className="research-calendar-empty">正在汇总今天的科研数据…</p>:error?<p className="chat-message-error" role="alert">{error}</p>:<>
-      <section className="wb-today-metrics" aria-label="今日专注">
-        <div><small>阅读专注</small><strong>{focus?Math.round(focus.readingSeconds/60):0}<em>分钟</em></strong></div>
-        <div><small>休息恢复</small><strong>{focus?Math.round(focus.breakSeconds/60):0}<em>分钟</em></strong></div>
-        <div><small>完成轮</small><strong>{focus?.cycles??0}<em>轮</em></strong></div>
+      <section className={'work-day-focus'+(nextTask?' wb-today-tasks':'')} aria-label="当前最需要处理">
+        <span className="work-day-kicker">{review?statusText[review.status]:nextTask?nextTask.dueDate&&nextTask.dueDate<=today?'今日优先':'正在进行':activeRun?'正在进行':nextDeadline?'下一项截止':'从一个任务开始'}</span>
+        {nextTask?<article key={nextTask.id}>
+          <h2>{nextTask.title}</h2><p>{taskMeta(nextTask)}</p>{taskActions(nextTask)}
+        </article>:activeRun?<><h2>{activeRun.title}</h2><button className="rh-primary" onClick={()=>onConversation(activeRun.id)}>查看运行 <Icon.ChevronR size={14}/></button></>:
+          nextDeadline?<><h2>{nextDeadline.title}</h2><p>{nextDeadline.context} · <time dateTime={nextDeadline.date}>{nextDeadline.date}</time></p>
+            <button className="rh-primary" onClick={nextDeadline.open}>{nextDeadline.action} <Icon.ChevronR size={14}/></button></>:
+          <><h2>安排下一步工作</h2><p>在项目里安排任务与截止日期，或直接启动一个 Work 任务。</p>
+            <div className="work-day-focus-actions"><button className="rh-primary" onClick={onNewTask}>新建任务 <Icon.ChevronR size={14}/></button>
+              <button className="rh-btn" onClick={()=>onOpenProjects()}>打开项目</button></div></>}
+        {taskDone&&<p className="work-day-flash" role="status">{taskDone}</p>}
       </section>
-      <div className="wb-today-grid">
-        <section className="wb-today-card">
-          <header><h2>今天安排</h2><button onClick={onOpenCalendar}>管理</button></header>
-          {todayItems.length?todayItems.map(item=><article key={`${item.id}-${item.occurrenceDate}`} className={item.completed?'done':''}><small>{item.startTime??'全天'} · {kindLabels[item.kind]}</small><strong>{item.title}</strong><button onClick={()=>onStartTask(item)}>交给 Work</button></article>):<p className="research-calendar-empty">今天还没有日程。</p>}
+      <DockLayout group="work-today" className="wb-today-grid work-day-grid" lanes={['work-day-main','work-day-aside']}>
+        <section data-panel="tasks" data-label="今日任务" className="work-day-section wb-today-tasks" aria-label="今日任务">
+          <header><h2>今日任务</h2><button onClick={()=>onOpenProjects()}>项目看板 <Icon.ChevronR size={12}/></button></header>
+          {laterTasks.length?laterTasks.map(item=><article key={item.id} className={item.dueDate&&item.dueDate<today?'overdue':''}>
+            <div><strong>{item.title}</strong><small>{taskMeta(item)}</small></div>{taskActions(item)}
+          </article>):<p className="work-day-empty">{nextTask?'没有其他到期或进行中的任务。':'没有到期或进行中的项目任务。'}</p>}
         </section>
-        <section className="wb-today-card wb-today-tasks" aria-label="今日任务">
-          <header><div><h2>今日任务</h2>{taskDone&&<small className="wb-today-flash">{taskDone}</small>}</div><button onClick={()=>onOpenProjects()}>项目看板</button></header>
-          {dueTasks.length?dueTasks.map(item=><article key={item.id} className={item.dueDate&&item.dueDate<today?'overdue':''}>
-            <small>{item.projectName} · {item.dueDate&&item.dueDate<today?'已逾期 · ':''}截止 {item.dueDate}</small>
-            <strong>{item.title}</strong>
-            <button disabled={taskBusy} onClick={()=>completeTask(item)}>完成</button>
-          </article>):<p className="research-calendar-empty">今天没有到期的项目任务。</p>}
+        {!!recoveries.length&&<section data-panel="recoveries" data-label="待恢复的写入" className="work-day-section"><header><h2>待恢复的写入</h2></header>{recoveries.map(item=><article key={item.id}>
+          <div><strong>{item.title}</strong><small>{item.error}</small></div><div className="wb-today-row-actions">
+          {item.note&&<button onClick={()=>void window.api.recoverNote(item.id).then(result=>{recoveryDialog.toast(result);setRecoveries(items=>items.filter(row=>row.id!==item.id));window.dispatchEvent(new Event('cspaper:notes-changed'))}).catch(e=>recoveryDialog.toast(String(e),'error'))}>恢复笔记</button>}
+          <button onClick={()=>void window.api.showRecoveryBackup(item.id).then(message=>{if(message)recoveryDialog.toast(message,'error')}).catch(e=>recoveryDialog.toast(String(e),'error'))}>查看备份</button>
+          </div></article>)}</section>}
+        <section data-panel="schedule" data-lane={1} data-label="今天安排" className="work-day-section">
+          <header><h2>今天安排</h2><button onClick={onOpenCalendar}>查看日历 <Icon.ChevronR size={12}/></button></header>
+          <div className="work-day-agenda">
+            <time className="work-day-date" dateTime={today}><span>{weekday}</span><strong>{now.getDate()}</strong><span>{now.getMonth()+1}月</span></time>
+            <div>{todayItems.length?todayItems.map(item=><article key={`${item.id}-${item.occurrenceDate}`} className={item.completed?'done':''}><div><strong>{item.title}</strong><small>{item.startTime??'全天'} · {kindLabels[item.kind]}</small></div><button onClick={()=>onStartTask(item)}>交给 Work</button></article>):<p className="work-day-empty">今天没有日程。</p>}</div>
+          </div>
         </section>
-        <section className="wb-today-card wb-today-wide">
-          <header><h2>临近截止</h2><button onClick={onOpenCalendar}>看日历</button></header>
-          {deadlines.length?deadlines.map(item=><article key={`${item.id}-${item.occurrenceDate}`}><small>{item.occurrenceDate}</small><strong>{item.title}</strong></article>):<p className="research-calendar-empty">未来 30 天没有截止日期。</p>}
+        <section data-panel="deadlines" data-lane={1} data-label="临近截止" className="work-day-section work-day-deadlines">
+          <header><h2>临近截止</h2><button onClick={onOpenCalendar}>看日历 <Icon.ChevronR size={12}/></button></header>
+          {upcoming.length?upcoming.map(item=><article key={item.key}><time dateTime={item.date}>{item.date.slice(5).replace('-','/')}</time><div><strong>{item.title}</strong><small>{item.context}</small></div><button onClick={item.open}>{item.action}</button></article>):<p className="work-day-empty">近期没有截止日期。</p>}
         </section>
-        <section className="wb-today-card">
-          <header><h2>继续阅读</h2><span>PDF 原文</span></header>
-          {readingPapers.length?readingPapers.map(paper=><article key={paper.id}><small>{paper.last_page?`上次第 ${paper.last_page} 页`:'未开始'}</small><strong>{paper.title}</strong><button onClick={()=>onOpenPaper(paper)}>打开 PDF</button></article>):<p className="research-calendar-empty">库中还没有可阅读 PDF。</p>}
-        </section>
-        <section className="wb-today-card">
-          <header><h2>最近 Work 会话</h2><button onClick={onNewTask}>新任务</button></header>
-          {activeConversations.length?activeConversations.map(conversation=><article key={conversation.id}><small>{new Date(conversation.updatedAt).toLocaleString()}</small><strong>{conversation.title}</strong></article>):<p className="research-calendar-empty">还没有 Work 会话。</p>}
-        </section>
-      </div>
+        {progressGroups.map(group=><section data-panel={group.title} data-label={group.title} className="work-day-section" key={group.title}>
+          <header><h2>{group.title}</h2>{group.items.length>0&&<span>{group.items.length}</span>}</header>
+          {group.items.length?group.items.filter(run=>run.id!==activeRun?.id).map(run=><article key={run.id}><div><strong>{run.title}</strong><small>{statusText[run.status]}</small></div><button onClick={()=>onConversation(run.id)}>查看运行</button></article>):<p className="work-day-empty">{group.empty}</p>}
+        </section>)}
+        {recentRuns.length>0&&<section data-panel="resume" data-label="继续上次任务" className="work-day-section"><header><h2>继续上次任务</h2></header>{recentRuns.map(run=><article key={run.id}><strong>{run.title}</strong><button onClick={()=>onConversation(run.id)}>继续</button></article>)}</section>}
+      </DockLayout>
     </>}
-    <p className="wb-dim wb-today-foot">数据来自当前工作区的日历、PDF 阅读记录和持久会话；番茄钟与喝水/休息提醒在 PDF 阅读器内使用。</p>
+    </div>
   </div>
 }
 
-// ---------- 技能面板 ----------
+// ---------- 技能面板 ----------

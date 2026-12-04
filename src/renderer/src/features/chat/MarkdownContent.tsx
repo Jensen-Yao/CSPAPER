@@ -3,6 +3,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
+import { dispatchWorkspaceAction } from '../../workspace-actions'
 import type { SourceRef } from '../../types'
 
 interface MarkdownNode { type: string; value?: string; url?: string; children?: MarkdownNode[] }
@@ -33,6 +34,8 @@ export function remarkCitations() {
 export default function MarkdownContent({text,sources=[],onCitation}:{text:string;sources?:SourceRef[];onCitation?:(source:SourceRef)=>void}) {
   return <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm,remarkMath,remarkCitations]} rehypePlugins={[rehypeKatex]} components={{
     a({href,children}) {
+      const paper=/^#paper-(\d+)$/.exec(href??'')
+      if(paper)return <button type="button" className="cite-chip" onClick={()=>dispatchWorkspaceAction({kind:'paper',paperId:Number(paper[1])})}>{children}</button>
       const match=/^#citation-(\d+)$/.exec(href??'')
       if(match) {
         const source=sources.find(item=>item.n===Number(match[1]))

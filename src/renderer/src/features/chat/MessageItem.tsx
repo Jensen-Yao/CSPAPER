@@ -23,7 +23,7 @@ export default memo(function MessageItem({message,sources: fallback=[],details,r
   const all=details?.sources??[]
   const ids=message.parts.flatMap(part=>part.type==='sources'?part.sourceIds:[])
   const ordered=ids.length?ids.flatMap(id=>all.find(source=>source.id===id)??[]):all
-  const sources:SourceRef[]=details?ordered.map((source,index)=>({n:index+1,slug:sourceSlug(source.locator.uri),title:source.title,page:source.locator.page??1,snippet:source.snippet,documentVersion:source.documentVersion})):fallback
+  const sources:SourceRef[]=details?ordered.map((source,index)=>({n:index+1,paperId:source.paperId,slug:sourceSlug(source.locator.uri),title:source.title,page:source.locator.page??1,snippet:source.snippet,documentVersion:source.documentVersion})):fallback
   const text=messageText(message)
   const userRun=Object.values(runs??{}).find(item=>item.run?.userMessageId===message.id)
   const errors=message.parts.filter(part=>part.type==='error')

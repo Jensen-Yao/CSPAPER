@@ -1,3 +1,4 @@
+import { DockLayout } from './DockLayout'
 import { persistNote, readNoteDraft, rememberNoteDraft } from './lib/note-storage'
 import MarkdownContent from './features/chat/MarkdownContent'
 import * as Icon from './Icon'
@@ -77,7 +78,9 @@ function paperSection(r: Row): string[] {
   if (note) lines.push(note, '')
   if (r.highlights.length) {
     if (note) lines.push('**划词标注**', '')
-    for (const h of r.highlights) lines.push(`> 第 ${h.page} 页：${h.text.replace(/\s*\n\s*/g, ' ')}`, '')
+    for (const h of r.highlights) {lines.push(`> 第 ${h.page} 页：${h.text.replace(/\s*\n\s*/g, ' ')}`, '')
+      if(h.comment?.trim()) lines.push(h.comment,'')
+    }
   }
   return lines
 }
@@ -98,7 +101,7 @@ function downloadText(name: string, text: string, mime: string): void {
 export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: Props): JSX.Element | null {
   const dlg = useDialog()
   const [snotesVer, setSnotesVer] = useState(0)
-  const [snotes, setSnotes] = useState<Array<{ id: number; title: string; updated_at: string }>>([])
+  const [snotes, setSnotes] = useState<Array<{ id: number; title: string; body_md:string; updated_at: string }>>([])
   const [snEdit, setSnEdit] = useState<number | null>(null)
   const [snBody, setSnBody] = useState('')
   useEffect(() => {
@@ -108,6 +111,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
   const [entries, setEntries] = useState<Record<number, PaperNotes>>({})
   const [loading, setLoading] = useState(false)
   const [q, setQ] = useState('')
+  const [focusPaper,setFocusPaper]=useState<number|null>(null)
   const [filter, setFilter] = useState<NoteFilter>('all')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
@@ -142,14 +146,25 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
   // 研究台 / 命令面板 → 打开指定独立笔记并进入编辑，滚动到可见位置
   useEffect(() => {
     const open = (event: Event): void => {
-      const noteId = Number((event as CustomEvent<{ noteId?: number }>).detail?.noteId)
+      const detail=(event as CustomEvent<{noteId?:number;paperId?:number}>).detail
+      if(detail?.paperId) {
+        setFocusPaper(detail.paperId);setFilter('all');setQ('');setLimit(value=>Math.max(value,papers.length));setSnotesVer(v=>v+1)
+        cacheRef.current.delete(detail.paperId)
+        return
+      }
+      const noteId=Number(detail?.noteId)
       if (!Number.isInteger(noteId)) return
       setSnotesVer((v) => v + 1)
       void window.api.standaloneNotesGet(noteId).then((note) => { setSnBody(note.body_md); setSnEdit(noteId) }).catch(() => undefined)
     }
     window.addEventListener(OPEN_NOTE_EVENT, open)
     return () => window.removeEventListener(OPEN_NOTE_EVENT, open)
-  }, [])
+  }, [papers.length])
+  useEffect(()=>{
+    if(!visible||!focusPaper||!entries[focusPaper])return
+    const element=document.getElementById('paper-note-'+focusPaper)
+    element?.scrollIntoView({block:'center'});element?.focus({preventScroll:true})
+  },[focusPaper,entries,visible])
   useEffect(() => {
     if (snEdit === null) return
     const timer = window.setTimeout(() => document.getElementById(`snote-${snEdit}`)?.scrollIntoView({ block: 'center' }), 80)
@@ -159,7 +174,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
   // 分批加载前 limit 篇的笔记与标注（串行分批，逐批上屏）
   useEffect(() => {
     if (!visible || papers.length === 0) return
-    const targets = papers.slice(0, limit)
+    const targets = q.trim() || filter!=='all' ? papers : papers.slice(0, limit)
     const missing = targets.filter((p) => !cacheRef.current.has(p.id))
     if (missing.length === 0) return
     const run = ++runRef.current
@@ -190,7 +205,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
       }
       if (runRef.current === run) setLoading(false)
     })()
-  }, [visible, papers, papers.length, limit])
+  }, [visible, papers, limit, !!q.trim(), filter, snotesVer])
 
   // 卸载时取消加载、把未落盘的编辑立即保存
   useEffect(() => {
@@ -256,7 +271,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
 
   // 过滤 + 统计（基于已加载的前 limit 篇）
   const { rows, all, stats } = useMemo(() => {
-    const loaded = papers.slice(0, limit)
+    const loaded = q.trim() || filter!=='all' ? papers : papers.slice(0, limit)
     const ql = q.trim().toLowerCase()
     let withNotes = 0
     let hlCount = 0
@@ -275,7 +290,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
       if (!ql) return true
       const inTitle = r.paper.title.toLowerCase().includes(ql)
       const inNote = noteHit && r.note.toLowerCase().includes(ql)
-      const inHl = hlHit && r.highlights.some((h) => h.text.toLowerCase().includes(ql))
+      const inHl = hlHit && r.highlights.some((h) => [h.text,h.comment].some(value=>value?.toLowerCase().includes(ql)))
       if (filter === 'note') return inNote || inTitle
       if (filter === 'hl') return inHl
       return inTitle || inNote || inHl
@@ -285,13 +300,20 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
 
   if (!visible) return null
 
-  const exporting = all.filter(hasContent)
-
-  const exportAll = (): void => {
-    if (exporting.length === 0) return
-    const head = [`# CSPAPER 笔记导出`, '', `> 导出时间：${new Date().toLocaleString()}　共 ${exporting.length} 篇`, '', '---', '']
-    const md = head.concat(...exporting.map((r) => paperSection(r))).join('\n')
-    downloadText('CSPAPER-笔记.md', `${md.trim()}\n`, 'text/markdown')
+  const standalone = filter==='hl' ? [] : snotes.filter(n=>[n.title,n.body_md].some(v=>v?.toLowerCase().includes(q.trim().toLowerCase())))
+  const exportAll = async ():Promise<void> => {
+    try {
+      const lines=['# CSPAPER 笔记导出','']
+      for (let i=0;i<papers.length;i+=BATCH) {
+        const rows=await Promise.all(papers.slice(i,i+BATCH).map(async paper=>{
+          const [note,highlights]=await Promise.all([window.api.myNotesGet(paper.id),window.api.listHighlights(paper.id)])
+          return {paper,note:readNoteDraft(paper.id) ?? note ?? '',highlights}
+        }))
+        for(const row of rows.filter(hasContent)) lines.push(...paperSection(row))
+      }
+      for(const note of await window.api.standaloneNotesList()) lines.push('## '+note.title,'',snEdit===note.id?snBody:note.body_md,'','---','')
+      downloadText('CSPAPER-笔记.md',lines.join('\n'),'text/markdown')
+    } catch(e) { dlg.toast('导出笔记失败：'+String(e),'error') }
   }
 
   const filterActive = q.trim() !== '' || filter !== 'all'
@@ -329,15 +351,16 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
             void window.api.standaloneNotesSave(null, title, `# ${title}\n\n`).then(() => setSnotesVer((v) => v + 1))
           })
         }}>＋ 独立笔记</button>
-        {' '}<button className="btn ghost note-export" disabled={exporting.length === 0} onClick={exportAll}>
+        {' '}<button className="btn ghost note-export" disabled={!papers.length&&!snotes.length} onClick={()=>void exportAll()}>
           导出全部笔记 (Markdown)
         </button>
       </div>
 
-      {snotes.length > 0 && (
-        <div className="standalone-notes">
+      <DockLayout group="notes" className="dock-notes">
+      {standalone.length > 0 && (
+        <div data-panel="standalone" data-label="独立笔记" className="standalone-notes">
           <div className="libhome-month" style={{ marginBottom: 6 }}>独立笔记</div>
-          {snotes.map((n) => (
+          {standalone.map((n) => (
             <div key={n.id} id={`snote-${n.id}`} className={`snote-card ${snEdit === n.id ? 'editing' : ''}`}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <b className="ellipsis" style={{ flex: 1, fontSize: 13 }}>{n.title}</b>
@@ -356,7 +379,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
           ))}
         </div>
       )}
-      <div className="note-list">
+      <div data-panel="papers" data-label="论文笔记与标注" className="note-list">
         {loading && all.length === 0 && <div className="note-empty">正在加载全库笔记…</div>}
         {!loading && all.length === 0 && (
           <div className="note-empty">
@@ -370,6 +393,7 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
           <NoteCard
             key={r.paper.id}
             row={r}
+            focused={focusPaper===r.paper.id}
             editing={editingId === r.paper.id}
             draft={draft}
             saveHint={saveHint}
@@ -396,12 +420,14 @@ export default function NotesView({ papers, visible, onOpenPaper, onRefresh }: P
           </div>
         )}
       </div>
+      </DockLayout>
     </div>
   )
 }
 
 // ---------- 单篇笔记卡片 ----------
 interface CardProps {
+  focused:boolean
   row: Row
   editing: boolean
   draft: string
@@ -414,12 +440,13 @@ interface CardProps {
   onExportOne: () => void
 }
 
-function NoteCard({ row, editing, draft, saveHint, onEdit, onCloseEdit, onDraft, onOpenPaper, onAsk, onExportOne }: CardProps): JSX.Element {
+function NoteCard({ row, focused, editing, draft, saveHint, onEdit, onCloseEdit, onDraft, onOpenPaper, onAsk, onExportOne }: CardProps): JSX.Element {
   const preview = useMemo(() => mdToPlain(row.note), [row.note])
   const [expanded, setExpanded] = useState(false)
+  useEffect(()=>{if(focused)setExpanded(true)},[focused])
   const long = preview.length > 300 || row.note.split('\n').length > 8
   return (
-    <div className={`note-card ${editing ? 'editing' : ''}`}>
+    <div id={`paper-note-${row.paper.id}`} tabIndex={-1} className={`note-card ${editing ? 'editing' : ''}`}>
       <div className="note-card-head">
         <button className="note-title" title={`${row.paper.title}（点击打开文献）`} onClick={() => onOpenPaper(row.paper.id)}>
           {row.paper.title}

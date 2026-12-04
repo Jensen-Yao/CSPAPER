@@ -47,6 +47,7 @@ export const MODEL_CAPS_PRESETS: Preset[] = [
   { match: 'glm-4v', caps: { reasoningLevels: [], context: 128000, maxOutput: 8192, inputs: ['text', 'image'], caps: [] } },
   { match: 'glm-4-flash', caps: { reasoningLevels: [], context: 128000, maxOutput: 4096, inputs: ['text'], caps: ['json'] } },
   // ---- DeepSeek V4（2026 Q2 起；V4 Pro 旗舰）----
+  { match: 'deepseek-flash', caps: { reasoningLevels: [], inputs:['text','image'], context:1000000, caps:['json','system'] } },
   { match: 'deepseek-v4', caps: { reasoningLevels: ['medium', 'high', 'max'], context: 256000, maxOutput: 131072, inputs: ['text'], caps: ['json'] } },
   { match: 'deepseek-reasoner', caps: { reasoningLevels: ['medium', 'max'], context: 128000, maxOutput: 64000, inputs: ['text'], caps: ['json'] } },
   { match: 'deepseek-chat', caps: { reasoningLevels: [], context: 128000, maxOutput: 8192, inputs: ['text'], caps: ['json'] } },

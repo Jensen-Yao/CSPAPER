@@ -1,3 +1,4 @@
+import { apiFormatOf, type ApiFormat } from '../shared/settings-models'
 import { getSettings } from './db'
 
 import { generateModel, type PromptMessage } from './models/provider'
@@ -5,11 +6,11 @@ import type { ModelBindingSnapshot } from '../shared/models'
 import { presetCaps } from '../shared/model-caps-presets'
 export type ChatMessage=PromptMessage
 export type ThinkingLevel=string
-export interface LlmEndpoint {apiBase?:string;apiKey?:string;model?:string;provider?:string;thinkingLevel?:ThinkingLevel}
+export interface LlmEndpoint {apiFormat?:ApiFormat;apiBase?:string;apiKey?:string;model?:string;provider?:string;thinkingLevel?:ThinkingLevel}
 
 function endpointSnapshot(over?:LlmEndpoint):{binding:ModelBindingSnapshot;apiKey:string} {
   const saved=getSettings(),endpoint={...saved,...over},caps=presetCaps(endpoint.model)
-  return {binding:{bindingId:'compatibility',profileId:saved.modelBindingId?.split(':')[0]??'compatibility',provider:endpoint.provider,model:endpoint.model,apiBase:endpoint.apiBase.replace(/\/+$/,''),capabilities:['text','streaming'],reasoning:endpoint.thinkingLevel,reasoningLevels:caps?.reasoningLevels},apiKey:endpoint.apiKey}
+  return {binding:{bindingId:'compatibility',profileId:saved.modelBindingId?.split(':')[0]??'compatibility',provider:endpoint.provider,model:endpoint.model,apiFormat:apiFormatOf(over?.apiBase ? over : endpoint),apiBase:endpoint.apiBase.replace(/\/+$/,''),capabilities:['text','streaming'],reasoning:endpoint.thinkingLevel,reasoningLevels:caps?.reasoningLevels},apiKey:endpoint.apiKey}
 }
 export async function chatOnce(messages:ChatMessage[],over?:LlmEndpoint):Promise<{latencyMs:number;reply:string}> {
   const snapshot=endpointSnapshot(over),start=Date.now()
@@ -33,11 +34,12 @@ export async function testLLM(over?: LlmEndpoint): Promise<TestResult> {
   const apiKey = over?.apiKey ?? s.apiKey
   const model = over?.model ?? s.model
   const provider = over?.provider ?? s.provider
+  const apiFormat = apiFormatOf(over?.apiBase ? over : s)
   if (!apiKey) return { ok: false, error: '未配置 API Key' }
   if (!apiBase) return { ok: false, error: '未配置 API Base' }
   if (!model) return { ok: false, error: '未配置模型名' }
   try {
-    const { latencyMs } = await chatOnce([{ role: 'user', content: 'hi' }], { apiBase, apiKey, model, provider })
+    const { latencyMs } = await chatOnce([{ role: 'user', content: 'hi' }], { apiBase, apiKey, model, provider, apiFormat })
     let balance: { amount: string; currency: string } | null = null
     try {
       if (provider === 'deepseek') {
@@ -60,11 +62,17 @@ export async function testLLM(over?: LlmEndpoint): Promise<TestResult> {
 
 // 整篇模式：全文按页标记进提示词，引用格式为 [页码]
 
-export async function fetchModelList(apiBase: string, apiKey: string): Promise<string[]> {
+export async function fetchModelList(apiBase: string, apiKey: string, apiFormat?:ApiFormat): Promise<string[]> {
   const base = apiBase.replace(/\/$/, '')
+  if (/^https:\/\/api\.deepseek\.com\/anthropic(?:\/v1)?$/.test(base)) {
+    const response = await fetch('https://api.deepseek.com/models',{headers:{Authorization:'Bearer '+apiKey},signal:AbortSignal.timeout(15000)})
+    if(!response.ok) throw new Error('读取 DeepSeek 模型失败（HTTP '+response.status+'）')
+    const result = await response.json() as {data:Array<{id:string}>}
+    return result.data.map(item=>item.id).sort()
+  }
   const url = base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`
   const resp = await fetch(url, {
-    headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    headers: apiFormatOf({apiBase,apiFormat})==='anthropic-messages' ? {'x-api-key':apiKey,'anthropic-version':'2023-06-01'} : apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
     signal: AbortSignal.timeout(15000)
   })
   if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}——检查 API Base 与 Key`)

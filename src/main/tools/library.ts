@@ -22,8 +22,8 @@ const metadataPatch=z.object({
 function ok(data:unknown,summary:string,extra:Partial<ToolResult>={}):ToolResult {
   return {status:'success',data,summary,sources:[],artifacts:[],changes:[],...extra,durationMs:0}
 }
-function paperRow(paperId:number) {
-  return getDb().prepare('SELECT id,slug,title,path,category FROM active_papers WHERE id=?').get(paperId) as {id:number;slug:string;title:string;path:string;category:string}|undefined
+function paperRow(workspaceId:string,paperId:number) {
+  return getDb().prepare('SELECT id,slug,title,path,category FROM papers WHERE library_root=(SELECT normalized_root FROM workspaces WHERE id=?) AND deleted_at IS NULL AND missing_at IS NULL AND id=?').get(workspaceId,paperId) as {id:number;slug:string;title:string;path:string;category:string}|undefined
 }
 
 export function registerLibraryTools(registry:ToolRegistry):void {
@@ -40,11 +40,11 @@ export function registerLibraryTools(registry:ToolRegistry):void {
     definition:{name:'paper.read',version:1,title:'读取论文页',description:'按页读取指定文献的抽取文本，返回页级来源。',risk:'read',defaultPermission:'auto',inputSchema:{type:'object'},canCancel:true,timeoutMs:30000},
     schema:z.object({paperId:z.number().int().positive(),pages:z.array(z.number().int().positive().max(5000)).min(1).max(50)}),
     execute:async(ctx,args)=>{
-      const paper=paperRow(args.paperId)
+      const paper=paperRow(ctx.workspaceId,args.paperId)
       if(!paper) throw new Error('文献不存在或不可见')
       const all=await extractPagesCached(paper.path,{signal:ctx.signal,timeoutMs:30000}),version=documentVersion(paper.path)
       const pages=args.pages.filter(page=>page<=all.length).slice(0,50)
-      const sources=pages.map(page=>({id:newSourceId(),runId:ctx.runId,kind:'paper_page' as const,workspaceId:ctx.workspaceId,paperId:paper.id,title:paper.title,documentVersion:version,locator:{page},snippet:all[page-1].slice(0,2000),status:'available' as const,createdAt:new Date().toISOString()}))
+      const sources=pages.map(page=>({id:newSourceId(),runId:ctx.runId,kind:'paper_page' as const,workspaceId:ctx.workspaceId,paperId:paper.id,title:paper.title,documentVersion:version,locator:{page,uri:'cspaper://paper/'+paper.slug+'?page='+page},snippet:all[page-1].slice(0,2000),status:'available' as const,createdAt:new Date().toISOString()}))
       for(const source of sources) ctx.repository.addSource(source)
       return ok(pages.map(page=>({page,text:all[page-1]})),`已读取 ${pages.length} 页`,{sources})
     }
@@ -53,7 +53,7 @@ export function registerLibraryTools(registry:ToolRegistry):void {
     definition:{name:'paper.update_metadata',version:1,title:'更新题录',description:'更新 Markdown、CSL 与数据库中的规范题录字段。',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:false},
     schema:z.object({paperId:z.number().int().positive(),patch:metadataPatch}),
     execute:async(ctx,args)=>{
-      const before=paperRow(args.paperId)
+      const before=paperRow(ctx.workspaceId,args.paperId)
       if(!before) throw new Error('文献不存在或不可见')
       const after={...before,...args.patch}
       updatePaperMetadata(args.paperId,args.patch)
@@ -64,8 +64,8 @@ export function registerLibraryTools(registry:ToolRegistry):void {
     definition:{name:'paper.set_status',version:1,title:'设置阅读状态',description:'更新文献阅读状态并写回 Markdown。',risk:'reversible_write',defaultPermission:'auto',inputSchema:{type:'object'},canCancel:false},
     schema:z.object({paperId:z.number().int().positive(),status:z.enum(['todo','unread','reading','read','paused'])}),
     execute:async(ctx,args)=>{
-      const before=paperRow(args.paperId);if(!before)throw new Error('文献不存在或不可见')
-      const statusBefore=(getDb().prepare('SELECT status FROM active_papers WHERE id=?').get(args.paperId) as {status:string}|undefined)?.status
+      const before=paperRow(ctx.workspaceId,args.paperId);if(!before)throw new Error('文献不存在或不可见')
+      const statusBefore=(getDb().prepare('SELECT status FROM papers WHERE id=?').get(args.paperId) as {status:string}|undefined)?.status
       setStatus(args.paperId,args.status)
       return ok({paperId:args.paperId,status:args.status},`阅读状态已更新为 ${args.status}`,{changes:[{entity:'paper',entityId:String(args.paperId),action:'update',before:{status:statusBefore},after:{status:args.status},reversible:true}]})
     }
@@ -74,7 +74,7 @@ export function registerLibraryTools(registry:ToolRegistry):void {
     definition:{name:'paper.set_tags',version:1,title:'全量设置标签',description:'以给定标签列表替换该文献标签。',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:false},
     schema:z.object({paperId:z.number().int().positive(),tags:z.array(z.string().trim().min(1).max(40)).max(50)}),
     execute:async(ctx,args)=>{
-      const paper=paperRow(args.paperId);if(!paper)throw new Error('文献不存在或不可见')
+      const paper=paperRow(ctx.workspaceId,args.paperId);if(!paper)throw new Error('文献不存在或不可见')
       const before=paperTags(args.paperId).map(tag=>tag.name),beforeIds=[...before]
       for(const name of args.tags) addPaperTag(args.paperId,name)
       const after=paperTags(args.paperId)
@@ -86,7 +86,7 @@ export function registerLibraryTools(registry:ToolRegistry):void {
     definition:{name:'note.read',version:1,title:'读取笔记',description:'读取文献“我的笔记”内容。',risk:'read',defaultPermission:'auto',inputSchema:{type:'object'},canCancel:false},
     schema:z.object({paperId:z.number().int().positive()}),
       execute:async(ctx,args)=>{
-      const paper=paperRow(args.paperId);if(!paper)throw new Error('文献不存在或不可见')
+      const paper=paperRow(ctx.workspaceId,args.paperId);if(!paper)throw new Error('文献不存在或不可见')
         return ok(readPaperNote(ctx.workspaceId,args.paperId),`已读取《${paper.title}》的笔记`)
     }
   })
@@ -94,7 +94,7 @@ export function registerLibraryTools(registry:ToolRegistry):void {
     definition:{name:'note.save',version:1,title:'保存笔记',description:'替换保存文献“我的笔记”。',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:true},
       schema:z.object({paperId:z.number().int().positive(),text:z.string().max(200000),expectedVersion:z.string().optional()}),
     execute:async(ctx,args)=>{
-      const paper=paperRow(args.paperId);if(!paper)throw new Error('文献不存在或不可见')
+      const paper=paperRow(ctx.workspaceId,args.paperId);if(!paper)throw new Error('文献不存在或不可见')
         const saved=writePaperNote({...args,workspaceId:ctx.workspaceId,mode:'save',operationId:ctx.operationId??'note_'+randomUUID(),signal:ctx.signal})
       const artifactId='art_'+randomUUID()
       const artifact=ctx.repository.addArtifact({id:artifactId,runId:ctx.runId,kind:'note',entityId:String(args.paperId),title:`笔记《${paper.title}》`})

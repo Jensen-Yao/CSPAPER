@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { synthesizePapers } from '../insight'
 import { importGenericUrl } from '../web-import'
-import { createComparison, updateComparison } from '../comparison-service'
+import { createComparison, getCompare, updateComparison } from '../comparison-service'
+import { comparisonLanguageSchema, type CompareTable } from '../../shared/comparison'
 import { formatCite } from '../csl'
 import { extractDoi, matchScript, runWeb, importTranslated, searchAll } from '../translators'
 import type { ToolResult } from '../../shared/tools'
@@ -12,6 +13,19 @@ function ok(data:unknown,summary:string,extra:Partial<ToolResult>={}):ToolResult
 function artifact(ctx:ToolContext,kind:'comparison'|'synthesis'|'paper',entityId:string,title:string) {
   const id='art_'+randomUUID()
   return ctx.repository.addArtifact({id,runId:ctx.runId,kind,entityId,title})
+}
+
+function comparisonResult(ctx: ToolContext, table: CompareTable, before?: CompareTable): ToolResult {
+  const results = Object.values(table.data.results).flatMap(Object.values)
+  const checked = results.filter(result => result.status === 'ready' || result.status === 'not_mentioned').length
+  const pending = results.length - checked
+  return ok({comparisonId:table.id,paperIds:table.data.paperIds,dimensions:table.data.dimensions,checked,pending},
+    `${table.title} · 已核对 ${checked} 个单元格${pending ? `，${pending} 个待处理` : ''}`, {
+      status: pending ? 'partial' : 'success',
+      artifacts:[artifact(ctx,'comparison',String(table.id),table.title)],
+      changes:[{entity:'comparison',entityId:String(table.id),action:before?'update':'create',
+        before: before ? { title: before.title, data: before.data } : undefined, after: { revision: table.revision }, reversible:true}]
+    })
 }
 
 export function registerResearchTools(registry:ToolRegistry):void {
@@ -44,26 +58,30 @@ export function registerResearchTools(registry:ToolRegistry):void {
   })
   registry.register({
     definition:{name:'comparison.create',version:1,title:'生成对比表',description:'为选定文献生成并保存对比表。',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:true,timeoutMs:300000},
-    schema:z.object({paperIds:z.array(z.number().int().positive()).min(2).max(50),dimensions:z.array(z.string().trim().min(1)).min(1).max(12).default(['研究方法','数据与实验','核心结论'])}),
+    schema:z.object({paperIds:z.array(z.number().int().positive()).min(2).max(50),dimensions:z.array(z.string().trim().min(1)).min(1).max(12).default(['研究方法','数据与实验','核心结论']),language:comparisonLanguageSchema.optional()}),
     execute:async(ctx,args)=>{
-      const table=await createComparison(args.paperIds,args.dimensions)
-      return ok({comparisonId:table.id,paperIds:args.paperIds,dimensions:args.dimensions},`对比表 #${table.id} 已保存`,{artifacts:[artifact(ctx,'comparison',String(table.id),`对比表 #${table.id}`)],changes:[{entity:'comparison',entityId:String(table.id),action:'create',after:{paperIds:args.paperIds},reversible:true}]})
+      const table=await createComparison(args.paperIds,args.dimensions,{workspaceId:ctx.workspaceId,signal:ctx.signal,
+        modelBinding:ctx.repository.getRunDetails(ctx.runId)?.modelBinding},args.language)
+      return comparisonResult(ctx,table)
     }
   })
   registry.register({
     definition:{name:'comparison.update',version:1,title:'更新对比表',description:'重新生成并覆盖指定文献集合的对比表。',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:true,timeoutMs:300000},
-    schema:z.object({comparisonId:z.number().int().positive(),paperIds:z.array(z.number().int().positive()).min(2).max(50),dimensions:z.array(z.string().trim().min(1)).min(1).max(12).default(['研究方法','数据与实验','核心结论'])}),
+    schema:z.object({comparisonId:z.number().int().positive(),paperIds:z.array(z.number().int().positive()).min(2).max(50),dimensions:z.array(z.string().trim().min(1)).min(1).max(12).default(['研究方法','数据与实验','核心结论']),language:comparisonLanguageSchema.optional()}),
     execute:async(ctx,args)=>{
-      const table=await updateComparison(args.comparisonId,args.paperIds,args.dimensions)
-      return ok({comparisonId:table.id,paperIds:args.paperIds,dimensions:args.dimensions},`对比表 #${table.id} 已更新`,{artifacts:[artifact(ctx,'comparison',String(table.id),`对比表 #${table.id}`)],changes:[{entity:'comparison',entityId:String(table.id),action:'update',after:{paperIds:args.paperIds},reversible:true}]})
+      const before=getCompare(args.comparisonId,ctx.workspaceId)
+      if(before?.workspaceId!==ctx.workspaceId)throw new Error('对比表不属于当前工作区')
+      const table=await updateComparison(args.comparisonId,args.paperIds,args.dimensions,{workspaceId:ctx.workspaceId,signal:ctx.signal,
+        modelBinding:ctx.repository.getRunDetails(ctx.runId)?.modelBinding},args.language)
+      return comparisonResult(ctx,table,before)
     }
   })
   registry.register({
     definition:{name:'synthesis.create',version:1,title:'生成综述',description:'生成中文综合综述并保存到 AI 知识库。',risk:'reversible_write',defaultPermission:'approval_required',inputSchema:{type:'object'},canCancel:true,timeoutMs:300000},
     schema:z.object({paperIds:z.array(z.number().int().positive()).min(2).max(50)}),
     execute:async(ctx,args)=>{
-      const result=await synthesizePapers(args.paperIds,()=>{})
-      return ok({slug:result.slug,title:result.title},`综述《${result.title}》已保存`,{artifacts:[artifact(ctx,'synthesis',result.slug,result.title)],changes:[{entity:'synthesis',entityId:result.slug,action:'create',after:{title:result.title},reversible:true}]})
+      const result=await synthesizePapers(args.paperIds,()=>{},{workspaceId:ctx.workspaceId,signal:ctx.signal,modelBinding:ctx.repository.getRunDetails(ctx.runId)?.modelBinding})
+      return ok({slug:result.slug,title:result.title,skipped:result.skipped},`综述《${result.title}》已保存`+(result.skipped.length?'，待补全文：'+result.skipped.map(item=>item.title).join('、'):''),{status:result.skipped.length?'partial':'success',artifacts:[artifact(ctx,'synthesis',result.slug,result.title)],changes:[{entity:'synthesis',entityId:result.slug,action:'create',after:{title:result.title},reversible:true}]})
     }
   })
   registry.register({

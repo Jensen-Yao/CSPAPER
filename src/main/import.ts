@@ -1,3 +1,4 @@
+import { ensureWorkspace } from './workspaces'
 import { paperFiles, ownsPaperDirectory, isWithinDirectory, normalizePath } from './paper-files'
 import { excludePaperPath, updatePaperMetadata } from './paper-service'
 import fs from 'node:fs'
@@ -77,7 +78,7 @@ export async function crossrefMeta(doi: string): Promise<{ title: string; author
   }
 }
 
-async function classify(firstPages: string): Promise<{
+async function classify(firstPages: string,root:string): Promise<{
   title: string
   authors: string
   year: number | null
@@ -86,7 +87,7 @@ async function classify(firstPages: string): Promise<{
   paperSlug: string
 } | null> {
   const db = getDb()
-  const cats = [...new Set((db.prepare('SELECT category FROM papers').all() as Array<{ category: string }>).map((r) => r.category))]
+  const cats = [...new Set((db.prepare('SELECT DISTINCT category FROM papers WHERE library_root=?').all(normalizePath(root)) as Array<{ category: string }>).map((r) => r.category))]
   const prompt =
     `你是文献管理助手。根据论文首页文本，把它归入最合适的分类。` +
     `现有分类（可直接使用，去掉编号前缀）：${cats.join('、')}。` +
@@ -96,7 +97,7 @@ async function classify(firstPages: string): Promise<{
   const out = await modelJobText([
     { role: 'system', content: prompt },
     { role: 'user', content: firstPages.slice(0, 4000) }
-  ], { kind: 'metadata', title: '导入题录识别' })
+  ], { kind: 'metadata', title: '导入题录识别', workspaceId:ensureWorkspace(db,root).id })
   try {
     const json = parseModelJsonObject(out) as Record<string, unknown>
     if (!json.title || !json.category_slug) return null
@@ -193,20 +194,21 @@ interface ClassifyInfo {
 }
 const classifyCache = new Map<string, ClassifyInfo>()
 
-async function classifyCached(src: string): Promise<ClassifyInfo | null> {
+async function classifyCached(src: string,root:string): Promise<ClassifyInfo | null> {
   let mtime = 0
   try {
     mtime = fs.statSync(src).mtimeMs
   } catch {
     /* 读取失败让 extractPages 报具体错误 */
   }
-  const hit = classifyCache.get(src)
+  const key=JSON.stringify([root,src])
+  const hit = classifyCache.get(key)
   if (hit && hit.mtime === mtime) return hit
   const pages = await extractPages(src, 2)
-  const info = await classify(pages.slice(0, 2).join('\n'))
+  const info = await classify(pages.slice(0, 2).join('\n'),root)
   if (!info) return null
   const full = { ...info, mtime }
-  classifyCache.set(src, full)
+  classifyCache.set(key, full)
   return full
 }
 
@@ -238,7 +240,7 @@ async function previewImportInternal(paths: string[], send: (ev: string, p: unkn
       item = { file: path.basename(src), path: src, ok: true, category: 'inbox' }
     } else {
       try {
-        const info = await classifyCached(src)
+        const info = await classifyCached(src,s.libraryPath)
         item = info
           ? { file: path.basename(src), path: src, ok: true, category: info.categorySlug, title: info.title }
           : { file: path.basename(src), path: src, ok: false, error: 'AI 未返回有效结果，导入时将放入未分类' }
@@ -268,13 +270,14 @@ function normalizeItems(items: Array<string | ImportItem>): ImportItem[] {
 // 导入串行化：窗口拖入/弹窗/文件夹导入可能并发触发，链式排队避免 copy+scan 互相踩
 let importChain: Promise<unknown> = Promise.resolve()
 export function importPapers(items: Array<string | ImportItem>, send: (ev: string, p: unknown) => void): Promise<ImportOutcome[]> {
-  const run = importChain.catch(() => undefined).then(() => importPapersInternal(normalizeItems(items), send))
+  const settings=getSettings()
+  const run = importChain.catch(() => undefined).then(() => importPapersInternal(normalizeItems(items), send,settings))
   importChain = run.catch(() => undefined)
   return run
 }
 
-async function importPapersInternal(items: ImportItem[], send: (ev: string, p: unknown) => void): Promise<ImportOutcome[]> {
-  const s = getSettings()
+async function importPapersInternal(items: ImportItem[], send: (ev: string, p: unknown) => void,s:ReturnType<typeof getSettings>): Promise<ImportOutcome[]> {
+  const root=normalizePath(s.libraryPath)
   const libPapers = path.join(s.libraryPath, 'papers')
   fs.mkdirSync(libPapers, { recursive: true })
   // 每个文件的目标分类：该项路径（含文件夹展开出的文件）继承其选择；空串 = AI 自动
@@ -293,10 +296,12 @@ async function importPapersInternal(items: ImportItem[], send: (ev: string, p: u
     }
   }
   const outcomes: ImportOutcome[] = []
+  const importedPaths:string[]=[]
   const db = getDb()
-  const fpSeen = new Set<string>()
-  const fpHas = db.prepare('SELECT 1 FROM import_fp WHERE fp=?')
-  const fpIns = db.prepare('INSERT INTO import_fp(fp) VALUES(?)')
+  const fpHas=db.prepare('SELECT path FROM import_files WHERE library_root=? AND fp=?')
+  const fpIns=db.prepare('INSERT OR REPLACE INTO import_files(library_root,fp,path) VALUES(?,?,?)')
+  const legacy=db.prepare('SELECT 1 FROM import_fp WHERE fp=?')
+  const libraryPdfs=db.prepare("SELECT path FROM papers WHERE library_root=? AND source_kind='pdf' AND deleted_at IS NULL AND missing_at IS NULL")
   for (let i = 0; i < files.length; i++) {
     const src = files[i]
     send('import:progress', { done: i, total: files.length, current: path.basename(src) })
@@ -305,8 +310,18 @@ async function importPapersInternal(items: ImportItem[], send: (ev: string, p: u
     let fpChecked = false
     try {
       fp = fingerprintFile(src)
-      if (fpHas.get(fp)) {
-        const oc: ImportOutcome = { file: path.basename(src), path: src, ok: true, skipped: true, classified: false }
+      let existing=(fpHas.get(root,fp) as {path:string}|undefined)?.path
+      if (!existing && legacy.get(fp)) {
+        const size=fs.statSync(src).size
+        for(const row of libraryPdfs.iterate(root) as Iterable<{path:string}>) {
+          if(fs.statSync(row.path,{throwIfNoEntry:false})?.size===size && fingerprintFile(row.path)===fp) {
+            existing=row.path; fpIns.run(root,fp,existing); break
+          }
+        }
+      }
+      if (existing && fs.existsSync(existing)) {
+        const found=db.prepare('SELECT slug,title FROM papers WHERE library_root=? AND path=? AND deleted_at IS NULL').get(root,existing) as {slug:string;title:string}|undefined
+        const oc: ImportOutcome = { ...found,file: path.basename(src), path: src, ok: true, skipped: true, classified: false }
         outcomes.push(oc)
         send('import:file', oc)
         continue
@@ -333,7 +348,7 @@ async function importPapersInternal(items: ImportItem[], send: (ev: string, p: u
         paperSlug = slugify(`${year ?? ''}-${title}`)
       } else if (s.apiKey) {
         // 预检过则直接命中缓存；没预检过（拖入即导、AI 中途断开重试）现场识别
-        const info = await classifyCached(src)
+        const info = await classifyCached(src,s.libraryPath)
         if (info) {
           title = info.title
           authors = info.authors
@@ -391,14 +406,21 @@ async function importPapersInternal(items: ImportItem[], send: (ev: string, p: u
       let dest = path.join(dir, slug)
       let k = 2
       while (fs.existsSync(dest)) slug = `${paperSlug}-${k++}`, dest = path.join(dir, slug)
-      fs.mkdirSync(dest, { recursive: true })
-      fs.copyFileSync(src, path.join(dest, 'paper.pdf'))
+      fs.mkdirSync(dir,{recursive:true})
+      const staging=fs.mkdtempSync(path.join(s.libraryPath,'.cspaper-import-'))
+      try {
+        fs.copyFileSync(src,path.join(staging,'paper.pdf'))
       const note = `---\ntitle: "${title.replace(/"/g, "'")}"\nauthors: "${authors.replace(/"/g, "'")}"\nyear: ${year ?? 'null'}\nvenue: "${venue.replace(/"/g, "'")}"\ntags: [status/unread]\nstatus: unread\n---\n\n# ${title}\n\n- **作者:** ${authors || '（作者见原文）'}\n- **发表:** ${venue || `${year ?? ''}（待核实）`}\n- **来源:** 本地导入（${path.basename(src)}）${classified ? '，AI 自动归类' : ''}\n\n## 速览\n\n（导入时未生成摘要。）\n\n## 阅读状态\n\n- ${new Date().getFullYear()} 通过应用内导入入库，未精读。\n`
-      fs.writeFileSync(path.join(dest, `${slug}.md`), note)
+        fs.writeFileSync(path.join(staging,slug+'.md'),note)
+        fs.renameSync(staging,dest)
+        importedPaths.push(path.join(dest,'paper.pdf'))
+      } finally {
+        if (fs.existsSync(staging)) fs.rmSync(staging,{recursive:true})
+      }
       // 导入成功才落指纹（此前先落库：失败的文件重试会被误判重复，永远导不进来）
       if (fpChecked && fp) {
         try {
-          fpIns.run(fp)
+          fpIns.run(root,fp,path.join(dest,'paper.pdf'))
         } catch { /* 指纹失败不阻断 */ }
       }
       const oc: ImportOutcome = { file: path.basename(src), path: src, ok: true, slug, title, category: path.basename(dir).replace(/^\d+-/, ''), classified }
@@ -411,14 +433,12 @@ async function importPapersInternal(items: ImportItem[], send: (ev: string, p: u
     }
   }
   send('import:progress', { done: files.length, total: files.length, current: '' })
-  await scanLibraryAsync(s.libraryPath)
+  await scanLibraryAsync(s.libraryPath,{fresh:true})
   // 导入即分析：配置了 API Key 时，后台排队为新文献生成 AI 小结
   if (s.apiKey) {
-    const ids = outcomes
-      .filter((o) => o.ok && o.slug)
-      .map((o) => (getDb().prepare('SELECT id FROM papers WHERE slug=?').get(o.slug!) as { id: number } | undefined)?.id)
-      .filter((x): x is number => x != null)
-    if (ids.length) enqueueSummaries(ids, send)
+    const lookup=db.prepare('SELECT id FROM papers WHERE library_root=? AND path=?')
+    const ids=importedPaths.flatMap(file=>{const row=lookup.get(root,file) as {id:number}|undefined;return row?[row.id]:[]})
+    if (ids.length) enqueueSummaries(ids, send,s)
   }
   return outcomes
 }
@@ -508,7 +528,7 @@ export async function deletePaper(paperId: number, opts?: { keepFiles?: boolean 
   if (!p) throw new Error('论文不存在（可能已被删除）')
   // 清指纹墓碑：否则删除后重拖同一 PDF 会被 import_fp 判重、永远导不回来
   try {
-    db.prepare('DELETE FROM import_fp WHERE fp=?').run(fingerprintFile(p.path))
+    db.prepare('DELETE FROM import_files WHERE path=?').run(p.path)
   } catch { /* 指纹失败不阻断删除 */ }
   if (!opts?.keepFiles) {
     const dir = path.dirname(p.path)

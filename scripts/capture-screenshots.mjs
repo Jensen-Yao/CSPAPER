@@ -159,10 +159,16 @@ const server = http.createServer((req, res) => {
     }
     if (sys.includes('科研任务规划器')) complete(JSON.stringify(plannerSteps(plannerText)))
     else if (sys.includes('科研执行代理')) complete(REPORT)
-    else if (sys.includes('维度名')) {
+    else if (sys.includes('从给出的论文正文提取可直接对比的结论')) {
       const key = Object.keys(CELLS).find(title => sys.includes(title))
-      const dimensions = JSON.parse(sys.match(/维度列表：(\[[^\]]+\])/)[1])
-      complete(JSON.stringify(Object.fromEntries(dimensions.map(name => [name, CELLS[key]?.[name] || [{ t: '该维度在正文中未单独展开', p: 1 }]]))))
+      const dimensions = JSON.parse(sys.match(/^维度：(.+)$/m)[1])
+      const page = Number(plannerText.match(/【PDF 页 (\d+)】/)?.[1])
+      const quote = plannerText.split('\n').find(line => !line.startsWith('【PDF 页') && line.replace(/\s/g, '').length >= 12)?.trim().slice(0, 140)
+      complete(JSON.stringify(Object.fromEntries(dimensions.map(({id,label}) => {
+        const points = CELLS[key]?.[label] ?? []
+        return [id, quote && points.length ? { status:'found', findings:points.map(point=>({text:point.t,evidence:[{page,quote}]})) }
+          : { status:'not_mentioned', findings:[] }]
+      }))))
     } else if (sys.includes('学术翻译引擎')) {
       const known = TRANSLATIONS.find(([source]) => user.includes(source))
       complete(known ? known[1] : '这段内容讨论的是：在统一评测协议下，智能体的恢复行为比工具选择更能区分强弱。')
@@ -447,7 +453,7 @@ try {
   // ---------- 对比表 ----------
   // 清掉空白对比表（对比视图首次打开时会自动建一张），只展示有内容的表
   for (const table of await page.evaluate(() => window.api.compareList())) {
-    if (!(table.data?.paperIds ?? []).length) await page.evaluate(id => window.api.compareDelete(id), table.id)
+    if (!(table.data?.paperIds ?? []).length) await page.evaluate(({id,revision}) => window.api.compareDelete(id,revision), table)
   }
   const comparisons = (await page.evaluate(() => window.api.compareList())).filter(table => (table.data?.paperIds ?? []).length)
   if (comparisons.length) {

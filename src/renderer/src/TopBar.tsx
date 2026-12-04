@@ -1,3 +1,4 @@
+import { LayoutToggle } from './DockLayout'
 import * as Icon from './Icon'
 import BrandIcon from './BrandIcon'
 
@@ -72,15 +73,15 @@ export default function TopBar({ isMac, menus, openMenu, setOpenMenu, topMode, o
       {!isMac && <MenuBar menus={menus} openMenu={openMenu} setOpenMenu={setOpenMenu} />}
       <div className="tb-side tb-left">
         <div className="top-switch">
-          <button className={topMode === 'work' ? 'on' : ''} title="科研工作台：给目标，agent 执行" onClick={() => onTopMode('work')}>
+          <button className={topMode === 'work' ? 'on' : ''} title="科研工作台：给目标，agent 执行" aria-pressed={topMode === 'work'} onClick={() => onTopMode('work')}>
             <Icon.Zap size={13} /> Work
           </button>
-          <button className={topMode === 'paper' ? 'on' : ''} title="文献库：阅读 / 对话 / 纵览 / 笔记" onClick={() => onTopMode('paper')}>
+          <button className={topMode === 'paper' ? 'on' : ''} title="文献库：阅读 / 对话 / 纵览 / 笔记" aria-pressed={topMode === 'paper'} onClick={() => onTopMode('paper')}>
             <Icon.Library size={13} /> Paper
           </button>
         </div>
         {topMode === 'paper' && mode === 'read' && (
-          <button className={`icon-btn tb-toggle ${showLib ? 'on' : ''}`} title={showLib ? '隐藏 文献边栏' : '显示 文献边栏'} onClick={onToggleLib}>
+          <button className={`icon-btn tb-toggle ${showLib ? 'on' : ''}`} title={showLib ? '隐藏 文献边栏' : '显示 文献边栏'} aria-pressed={showLib} onClick={onToggleLib}>
             <SidebarIcon />
           </button>
         )}
@@ -90,13 +91,14 @@ export default function TopBar({ isMac, menus, openMenu, setOpenMenu, topMode, o
       <div className="tb-drag" />
       <div className="tb-side tb-right">
         {topMode === 'paper' && mode === 'read' && !showLibraryHome && (
-          <button className={`icon-btn tb-toggle ${showSide ? 'on' : ''}`} title={showSide ? '隐藏 问答·翻译面板' : '显示 问答·翻译面板'} onClick={onToggleSide}>
+          <button className={`icon-btn tb-toggle ${showSide ? 'on' : ''}`} title={showSide ? '隐藏 问答·翻译面板' : '显示 问答·翻译面板'} aria-pressed={showSide} onClick={onToggleSide}>
             <PanelIcon />
           </button>
         )}
         {topMode === 'paper' && mode === 'read' && !showLibraryHome && tabsCount > 0 && (
           <button className="icon-btn" title="专注模式：只留正文（Esc 退出）" aria-pressed={focusMode} onClick={onToggleFocus}><Icon.Focus size={15} /></button>
         )}
+        <LayoutToggle/>
         <button className="icon-btn" title="设置" onClick={onOpenSettings}>
           <GearIcon />
         </button>

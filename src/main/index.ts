@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeImage, nativeTheme, Tray, Menu } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, nativeTheme, Tray, Menu } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import * as dbmod from './db'
@@ -15,8 +15,9 @@ import { registerExtraIpc } from './ipc/extra'
 import { registerKnowledgeIpc } from './ipc/extra'
 import { registerIntegrateIpc, setupWebSession } from './ipc/integrate'
 import { registerAgentIpc } from './ipc/agent'
-import { registerChatIpc, refreshChatMcpTools } from './ipc/chat'
+import { registerChatIpc, shutdownChat, refreshChatMcpTools } from './ipc/chat'
 import { registerZoteroApiIpc } from './ipc/eco'
+import { DESKTOP_WINDOW_COLORS, type Theme } from '../shared/theme'
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -49,9 +50,9 @@ function maybeRescan(reason: string, minIntervalMs: number): void {
 
 // Windows/Linux 上窗口控制按钮由系统绘制在自绘顶栏右上角（titleBarOverlay），
 // 颜色随应用主题同步；macOS 用隐藏标题栏 + 红绿灯。
-function overlayColors(theme: string): { color: string; symbolColor: string } {
-  const dark = theme === 'dark' || (theme !== 'light' && nativeTheme.shouldUseDarkColors)
-  return dark ? { color: '#211d1e', symbolColor: '#ece7e9' } : { color: '#f6f4f2', symbolColor: '#241f21' }
+function overlayColors(theme: Theme): { color: string; symbolColor: string } {
+  const dark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
+  return DESKTOP_WINDOW_COLORS[dark ? 'dark' : 'light']
 }
 
 function trayIcon(): Electron.NativeImage {
@@ -90,7 +91,9 @@ function ensureTray(): void {
   console.log('[tray] 托盘图标已创建')
 }
 
+const backgroundTest=process.env.CSPAPER_E2E_BACKGROUND==='1' && !!process.env.CSPAPER_DATA_DIR
 function showMainWindow(): void {
+  if(backgroundTest&&win)return
   if (!win || win.isDestroyed()) {
     createWindow()
     return
@@ -105,20 +108,22 @@ function createWindow(): void {
   const wa = screen.getPrimaryDisplay().workArea
   const w = Math.min(1560, wa.width - 16)
   const h = Math.min(960, wa.height - 8)
+  const colors = overlayColors(dbmod.getSettings().theme)
   win = new BrowserWindow({
+    show: !backgroundTest,
     width: w,
     height: h,
     x: wa.x + Math.max(0, Math.floor((wa.width - w) / 2)),
     y: wa.y + Math.max(0, Math.floor((wa.height - h) / 2)),
-    minWidth: 1080,
-    minHeight: 640,
-    backgroundColor: '#26221e',
+    minWidth: backgroundTest ? 320 : 1080,
+    minHeight: backgroundTest ? 240 : 640,
+    backgroundColor: colors.color,
     title: 'CSPAPER',
     // 开发态/Windows 任务栏与窗口图标（打包后由 electron-builder 的 build/icon 提供）
     icon: path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'build/icon.png'),
     titleBarStyle: process.platform === 'linux' ? 'default' : 'hidden',
     ...(process.platform === 'win32'
-      ? { titleBarOverlay: { ...overlayColors('system'), height: 40 } }
+      ? { titleBarOverlay: { ...colors, height: 40 } }
       : process.platform === 'darwin'
         ? { trafficLightPosition: { x: 14, y: 13 } }
         : {}),
@@ -126,6 +131,8 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: !backgroundTest,
+      offscreen: backgroundTest,
       webviewTag: true
     }
   })
@@ -145,7 +152,7 @@ function createWindow(): void {
   })
   win.on('closed', () => {
     win = null
-    void import('./ipc/chat').then(module=>module.shutdownChat('窗口已关闭')).catch(()=>{})
+    shutdownChat('窗口已关闭')
   })
 }
 
@@ -162,18 +169,32 @@ app.on('second-instance',()=>{void app.whenReady().then(showMainWindow)})
 app.on('will-quit', () => { void import('./mcp').then(m => m.disconnectAll()).catch(() => {}) })
 app.whenReady().then(() => {
   if(!ownsInstance) return
+  if (backgroundTest) ipcMain.on('test:close-window',event=>{
+    if(win && !win.isVisible() && event.sender===win.webContents)win.close()
+  })
+  if (backgroundTest) ipcMain.handle('test:set-content-size', (event, width: number, height: number) => {
+    if (!win || win.isVisible() || event.sender !== win.webContents) throw new Error('后台测试窗口不可用')
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 320 || width > 3000 || height < 240 || height > 2000)
+      throw new Error('后台测试窗口尺寸无效')
+    win.setContentSize(width,height)
+  })
+  if (backgroundTest) ipcMain.handle('test:capture-window', async event => {
+    if (!win || win.isVisible() || event.sender !== win.webContents) throw new Error('后台测试窗口不可用')
+    const [width,height]=win.getContentSize()
+    const image=await win.webContents.capturePage({x:0,y:0,width,height},{stayHidden:true,stayAwake:true})
+    if (image.isEmpty()) throw new Error('后台测试窗口截图为空')
+    return image.toPNG().toString('base64')
+  })
   dbmod.initDb()
   const ctx = {
     getWin: (): BrowserWindow | null => win,
     send,
     onThemeChanged: (theme: string): void => {
-      if (process.platform === 'win32' && win && !win.isDestroyed()) {
-        try {
-          win.setTitleBarOverlay(overlayColors(theme))
-        } catch {
-          /* 旧系统不支持 */
-        }
-      }
+      if (!win || win.isDestroyed() || (theme !== 'light' && theme !== 'dark')) return
+      const colors = overlayColors(theme)
+      win.setBackgroundColor(colors.color)
+      if (process.platform !== 'win32') return
+      try { win.setTitleBarOverlay(colors) } catch { /* 旧系统不支持标题栏覆盖 */ }
     }
   }
   registerPapersIpc(ctx)
@@ -222,7 +243,7 @@ app.whenReady().then(() => {
   // 兜底定时扫描：应用长时间开着、窗口一直没重新聚焦的网盘同步场景
   setInterval(() => maybeRescan('timer', 4 * 60_000), 4 * 60_000)
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    showMainWindow()
     // macOS dock 图标被点开（相当于重新打开软件）时重扫
     rescanLibrary('activate')
   })
@@ -231,7 +252,7 @@ app.whenReady().then(() => {
 // 设置里开启/关闭「关闭时最小化到托盘」时同步创建/保留托盘
 app.on('before-quit', () => {
   quitting = true
-  void import('./ipc/chat').then(module=>module.shutdownChat('应用退出')).catch(()=>{})
+  shutdownChat('应用退出')
 })
 
 app.on('window-all-closed', () => {

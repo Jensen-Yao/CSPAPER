@@ -1,3 +1,4 @@
+import { compareSelectedPapers } from './workspace-actions'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { Paper, TagRow } from './types'
 import { STATUS_KEYS, STATUS_META } from './types'
@@ -6,6 +7,7 @@ import StatsView from './StatsView'
 import KnowledgeView from './KnowledgeViews'
 import * as Icon from './Icon'
 import { useDialog } from './Dialog'
+import { dispatchWorkspaceAction, WORKSPACE_ACTION, type WorkspaceAction } from './workspace-actions'
 
 interface Props {
   papers: Paper[]
@@ -60,6 +62,15 @@ export default function OverviewView({ papers, visible, tab, onTabChange, onOpen
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [batchCat, setBatchCat] = useState('')
   const [batchBusy, setBatchBusy] = useState(false)
+  const [graphSeed, setGraphSeed] = useState<{ paperId: number }>()
+  useEffect(() => {
+    const onAction = (event: Event): void => {
+      const action = (event as CustomEvent<WorkspaceAction>).detail
+      if (action?.kind === 'graph') setGraphSeed({ paperId: action.paperId })
+    }
+    window.addEventListener(WORKSPACE_ACTION, onAction)
+    return () => window.removeEventListener(WORKSPACE_ACTION, onAction)
+  }, [])
 
   // ---------- 标签（v0.6） ----------
   const [tags, setTags] = useState<TagRow[]>([])
@@ -525,7 +536,9 @@ export default function OverviewView({ papers, visible, tab, onTabChange, onOpen
             {checked.size > 0 && (
               <>
                 <span className="ov-batch-label">已选 {checked.size} 篇</span>
-                <button className="btn ghost" onClick={()=>window.dispatchEvent(new CustomEvent('cspaper:workspace-action',{detail:{kind:'chat',paperIds:[...checked]}}))}>加入对话</button>
+                <button className="btn ghost" onClick={() => dispatchWorkspaceAction({ kind: 'chat', paperIds: [...checked] })}>加入对话</button>
+                <button className="btn ghost" onClick={()=>void compareSelectedPapers([...checked]).catch(e=>dlg.toast(String(e),'error'))}>建对比表</button>
+                <button className="btn ghost" onClick={() => dispatchWorkspaceAction({ kind: 'work-draft', paperIds: [...checked] })}>交给 Work</button>
                 <select className="ov-filter" value={batchCat} onChange={(e) => setBatchCat(e.target.value)}>
                   <option value="">移动到分类…</option>
                   {cats.map((c) => (
@@ -654,6 +667,9 @@ export default function OverviewView({ papers, visible, tab, onTabChange, onOpen
                             <button className="cmp-mini" onClick={() => onOpen(p)}>
                               打开阅读
                             </button>
+                            <button className="cmp-mini" onClick={() => dispatchWorkspaceAction({ kind: 'graph', paperId: p.id })}>
+                              查看引文关系
+                            </button>
                           </div>
                         </div>
                         <div className="ov-files">
@@ -679,7 +695,7 @@ export default function OverviewView({ papers, visible, tab, onTabChange, onOpen
           </div>
         </>
       ) : tab === 'graph' ? (
-        <KnowledgeView papers={papers} visible={visible} onOpen={onOpen} focusCategory={focusCategory} />
+        <KnowledgeView papers={papers} visible={visible} onOpen={onOpen} focusCategory={focusCategory} seed={graphSeed} />
       ) : (
         <StatsView visible={visible && tab === 'stats'} onOpen={(id) => { const p = papers.find((x) => x.id === id); if (p) onOpen(p) }} />
       )}

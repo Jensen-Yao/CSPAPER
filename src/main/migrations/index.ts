@@ -12,6 +12,11 @@ import { migrationChecksum as workbenchChecksum, migrationVersion as workbenchVe
 import { migrationChecksum as projectsChecksum, migrationVersion as projectsVersion, migrationName as projectsName, up as projectsUp } from './011-research-projects'
 import { migrationChecksum as webChecksum, migrationVersion as webVersion, migrationName as webName, up as webUp } from './012-web-snapshots'
 import { migrationChecksum as runsChecksum, migrationVersion as runsVersion, migrationName as runsName, up as runsUp } from './013-schedule-runs'
+import { migrationChecksum as mobileChecksum, migrationVersion as mobileVersion, migrationName as mobileName, up as mobileUp } from './015-mobile-transfer'
+import { migrationChecksum as comparisonChecksum, migrationVersion as comparisonVersion, migrationName as comparisonName, up as comparisonUp } from './014-comparison-workspaces'
+
+import * as projectLibrary from './016-project-library'
+import * as defaultAppearance from './017-default-appearance'
 
 interface AppliedMigration { version: number; name: string; checksum: string | null; applied_at: string }
 
@@ -28,7 +33,11 @@ const migrations: Array<{version:number;name:string;checksum:string;up:(db:Datab
   { version: workbenchVersion, name: workbenchName, checksum: workbenchChecksum, up: workbenchUp },
   { version: projectsVersion, name: projectsName, checksum: projectsChecksum, up: projectsUp },
   { version: webVersion, name: webName, checksum: webChecksum, up: webUp },
-  { version: runsVersion, name: runsName, checksum: runsChecksum, up: runsUp }
+  { version: runsVersion, name: runsName, checksum: runsChecksum, up: runsUp },
+  { version: comparisonVersion, name: comparisonName, checksum: comparisonChecksum, up: comparisonUp },
+  { version: mobileVersion, name: mobileName, checksum: mobileChecksum, up: mobileUp },
+  { version:projectLibrary.migrationVersion, name:projectLibrary.migrationName, checksum:projectLibrary.migrationChecksum, up:projectLibrary.up },
+  { version:defaultAppearance.migrationVersion, name:defaultAppearance.migrationName, checksum:defaultAppearance.migrationChecksum, up:defaultAppearance.up }
 ]
 
 /** Apply each schema migration exactly once. Failures roll back only that migration. */

@@ -6,9 +6,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { matchScript, runWeb, importTranslated, extractDoi } from '../translators'
 import { getSettings } from '../db'
-import { netFetch } from '../net'
+import { BROWSER_PARTITION, webEnabled } from '../net'
 import { importGenericUrl, importRenderedHtml } from '../web-import'
 import { importPapers } from '../import'
+import { academicPartition, academicSite } from '../../shared/academic-sites'
+import { clearSiteSession, importSiteSession, verifySiteSession } from '../site-session'
 
 // 内置浏览器扩展目录：开发态在项目 extension/，打包后经 extraResources 放 resources/extension
 export function extensionDir(): string {
@@ -16,9 +18,19 @@ export function extensionDir(): string {
 }
 
 // 内置浏览器会话：独立分区（持久 cookie）+ 加载 CSPAPER Connector 扩展 + PDF 下载自动入库
-export function setupWebSession(notify: (title: string, detail: string) => void): void {
+const configuredPartitions = new Set<string>()
+let browserNotice: (title: string, detail: string) => void = () => {}
+export function setupWebSession(notify: (title: string, detail: string) => void, partition = BROWSER_PARTITION): void {
+  if (configuredPartitions.has(partition)) return
   try {
-    const ses = session.fromPartition('persist:cspaper-web')
+    const ses = session.fromPartition(partition)
+    configuredPartitions.add(partition)
+    browserNotice = notify
+    if (partition !== BROWSER_PARTITION) {
+      const proxyUrl = getSettings().proxyUrl?.trim()
+      void ses.setProxy(proxyUrl ? { proxyRules: proxyUrl } : { mode: 'system' })
+      ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    }
     const extDir = extensionDir()
     if (fs.existsSync(path.join(extDir, 'manifest.json'))) {
       // Electron 原生支持 Chrome 扩展：内置浏览器里 Connector 的右键菜单与后台逻辑直接可用
@@ -32,14 +44,14 @@ export function setupWebSession(notify: (title: string, detail: string) => void)
         item.setSavePath(path.join(app.getPath('downloads'), item.getFilename()))
         return
       }
-      item.cancel()
-      void (async () => {
+      if (!webEnabled()) { item.cancel(); return }
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cspaper-web-'))
+      const tmp = path.join(tempDir, 'paper.pdf')
+      item.setSavePath(tmp)
+      item.once('done', (_event, state) => void (async () => {
         try {
-          const resp = await netFetch(url, { timeoutMs: 60000 })
-          const buf = resp.buffer
-          if (buf.length < 1024) throw new Error('下载内容为空')
-          const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cspaper-web-')), 'paper.pdf')
-          fs.writeFileSync(tmp, buf)
+          if (state !== 'completed') throw new Error('下载未完成')
+          if (fs.statSync(tmp).size < 100) throw new Error('下载内容为空')
           // 有匹配的抓取脚本就带上权威题录，否则按文件名导入
           const s = matchScript(url)
           let slug: string | undefined
@@ -59,8 +71,11 @@ export function setupWebSession(notify: (title: string, detail: string) => void)
           else notify('保存失败', 'PDF 已下载但入库失败，可手动拖入窗口')
         } catch (err) {
           notify('PDF 下载失败', String(err).slice(0, 120))
+        } finally {
+          await fs.promises.unlink(tmp).catch(() => {})
+          await fs.promises.rmdir(tempDir).catch(() => {})
         }
-      })()
+      })())
     })
   } catch {
     /* 会话装配失败不影响主程序 */
@@ -68,6 +83,23 @@ export function setupWebSession(notify: (title: string, detail: string) => void)
 }
 
 function registerIntegrateIpc(): void {
+  ipcMain.handle('web:session', (_e, input?: { siteId?: string; action?: string }) => {
+    const site = academicSite(String(input?.siteId ?? ''))
+    if (!site) throw new Error('未知学术站点')
+    switch (input?.action) {
+      case 'open':
+        if (!webEnabled()) throw new Error('联网已在设置中关闭')
+        setupWebSession(browserNotice, academicPartition(site.id))
+        return verifySiteSession(site, false)
+      case 'import': return importSiteSession(site)
+      case 'verify':
+        if (!webEnabled()) throw new Error('联网已在设置中关闭')
+        setupWebSession(browserNotice, academicPartition(site.id))
+        return verifySiteSession(site, true)
+      case 'clear': return clearSiteSession(site)
+      default: return verifySiteSession(site, false)
+    }
+  })
   // 内置浏览器「保存此页」：脚本抓取 → 题录入库（无 PDF 自动生成题录页）
   ipcMain.handle('web:save-page', async (_e, url: string, category?: string) => {
     const target = String(url ?? '').trim()
