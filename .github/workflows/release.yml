@@ -74,7 +74,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build and verify signed APK
+      - name: Build signed APK
         working-directory: android-app
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -87,15 +87,11 @@ jobs:
           trap 'rm -f cspaper-release.jks' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > cspaper-release.jks
           gradle assembleRelease --no-daemon
-          apk="app/build/outputs/apk/release/CSPAPER-${RELEASE_TAG#v}-release.apk"
-          find ../mobile/index.html ../mobile/offline.js ../mobile/vendor ../mobile/typefaces -type f -print0 |
-          while IFS= read -r -d '' source; do
-            test -s "$source"
-            unzip -p "$apk" "assets/www/${source#../mobile/}" | cmp "$source" -
-          done
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/cspaper-cert.txt"
-          grep -Fx 'Signer #1 certificate SHA-256 digest: 389ccf37f5f6d83d10ecdc750290bcbc14afe91dd93dd01cb57ed0db29de5036' "$RUNNER_TEMP/cspaper-cert.txt"
+      - name: Verify offline assets and official signing certificate
+        run: |
+          python3 scripts/verify-android-release.py \
+            "android-app/app/build/outputs/apk/release/CSPAPER-${RELEASE_TAG#v}-release.apk" \
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
